@@ -47,7 +47,7 @@ timeline
 - [x] **Live MCP Introspection, MCP Apps (`MCP-011`), Server Cards & Streamable-HTTP Firewall:** `audit-mcp --live`, `audit-mcp --server-card`, and `firewall-mcp --http-upstream` with stateless MCP `2026-07-28` header validation.
 - [x] **Agent Plugins 1.0, Skill Packs & Multi-Target Hooks:** `audit-plugin` (`HOOK-001`–`HOOK-004`), `pack-bundle init|audit|install`, and multi-target/multi-event hooks (`PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `--check-response`).
 - [x] **A2A v1.0 Agent Card Auditor & Sigstore Bundle v0.3:** `audit-a2a` (`A2A-001`–`A2A-005` + Ed25519 JWS §8.4 signing) and keyless OIDC/Rekor Sigstore bundles (`sign --sigstore`, `provenance --sigstore`).
-- [x] **Core Auditing, Sandboxing & Supply Chain:** `SEC-001`–`SEC-017`, Python AST taint flow, `audit-mcp` (`MCP-001`–`MCP-010`), `mcp-lock.json`, `firewall-mcp` (`FW-001`–`FW-006`), OWASP `ASI01`–`ASI10`, CycloneDX 1.6 AIBOM / SPDX 2.3, SLSA v1.0 provenance, `.skillforge-policy.yaml`, `scan-all`, `sync-rules`, `lsp`, `tui`, `.pre-commit-hooks.yaml`, custom rule packs, and 37 built-in skills.
+- [x] **Core Auditing, Sandboxing & Supply Chain:** `SEC-001`–`SEC-021`, Python AST taint flow, `audit-mcp` (`MCP-001`–`MCP-014`), `mcp-lock.json`, `firewall-mcp` (`FW-001`–`FW-009`), OWASP `ASI01`–`ASI10`, CycloneDX 1.6 AIBOM / SPDX 2.3, SLSA v1.0 provenance, `.skillforge-policy.yaml`, `scan-all`, `sync-rules`, `lsp`, `tui`, `.pre-commit-hooks.yaml`, custom rule packs, and 37 built-in skills.
 
 ---
 

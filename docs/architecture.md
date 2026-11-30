@@ -58,7 +58,7 @@ SkillForge separates portable skill specifications from assistant-specific direc
 
 3. **Registries (`registry.py`):**
    - `LocalRegistry`: Manages on-disk directories under `.skillforge/`.
-   - `BuiltinRegistry`: Ships 16 battle-tested engineering workflows packaged with the library.
+   - `BuiltinRegistry`: Ships 37 built-in skills packaged with the library.
    - `GitRemoteRegistry`: Clones or updates remote Git/GitHub repositories into `~/.skillforge/cache/` using shallow clones.
    - `CompositeRegistry`: Merges multiple registry backends with explicit priority order.
 
