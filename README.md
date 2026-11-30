@@ -412,7 +412,7 @@ skillforge lsp
 ```
 
 Configure `skillforge lsp` as an LSP server in Cursor (`settings.json`), VS Code, or Neovim (`nvim-lspconfig`) for `*.md` files containing YAML frontmatter:
-* **Real-time Diagnostics:** flags missing required frontmatter, kebab-case violations, token budget blowups, and rules `SEC-001` through `SEC-017` on save.
+* **Real-time Diagnostics:** flags missing required frontmatter, kebab-case violations, token budget blowups, and rules `SEC-001` through `SEC-021` on save.
 * **Hover Analysis:** provides live word count, token weight estimations, and security score.
 * **Completions:** auto-completes standard skill schema keys (`name`, `description`, `version`, `author`, `tags`, `allowed-tools`).
 

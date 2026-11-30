@@ -43,7 +43,7 @@ Skill Breakdown:
     Pointer: 64 tokens | Body: 720 tokens | References: 0 tokens
 ```
 
-To profile SkillForge's standard library of 29 built-in skills:
+To profile SkillForge's standard library of 37 built-in skills:
 ```bash
 skillforge budget --builtin
 ```
