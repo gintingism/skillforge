@@ -61,6 +61,7 @@ SkillForge separates portable skill specifications from assistant-specific direc
    - `BuiltinRegistry`: Ships 37 built-in skills packaged with the library.
    - `GitRemoteRegistry`: Clones or updates remote Git/GitHub repositories into `~/.skillforge/cache/` using shallow clones.
    - `CompositeRegistry`: Merges multiple registry backends with explicit priority order.
+   - Organization registry commands sign local policies and verify signed HTTPS mirrors before atomically updating local allowlists.
 
 4. **Adapters (`adapters.py`):**
    - Isolated installation targets. Each adapter knows how to detect its target environment, install single files or complete directory bundles, list active skills, and cleanly remove unneeded skills.

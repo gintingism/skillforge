@@ -12,8 +12,9 @@ jobs:
   test-and-audit:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12"]
+        python-version: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,3 +34,21 @@ jobs:
           skillforge audit .agents/skills --policy .skillforge-policy.yaml
           skillforge sync-rules --check
           skillforge lint-context
+
+  platform-smoke:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Run cross-platform smoke tests
+        run: pytest -q tests/test_skill.py tests/test_adapters.py tests/test_registry.py tests/test_cli_typer_compatibility.py

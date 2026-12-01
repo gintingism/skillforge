@@ -21,6 +21,11 @@
     "workspaceContains:**/SKILL.md"
   ],
   "main": "./extension.js",
+  "scripts": {
+    "package": "vsce package",
+    "publish": "vsce publish",
+    "publish:open-vsx": "ovsx publish"
+  },
   "contributes": {
     "commands": [
       {
@@ -45,5 +50,9 @@
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "4.1.1",
+    "ovsx": "1.4.0"
   }
 }

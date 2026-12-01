@@ -92,7 +92,7 @@ As AI coding assistants adopt the open `SKILL.md` format, two practical problems
 | **Lifecycle Updates & Lockfile Interop** | No | Partial | **Built-in (`check`, `update`, `migrate-lock`)** |
 | **Local Offline Usage Telemetry Ledger** | No | Telemetry | **Built-in (`skillforge telemetry`, `DO_NOT_TRACK`)** |
 | **Native MCP Server & Agent Plugins 1.0** | No | Partial | **Built-in (`serve-mcp --transport stdio|sse|streamable-http`)** |
-| **Supported Assistants** | Manual | Single target | **Claude, Cursor, Antigravity, Gemini CLI, Codex CLI, OpenCode, Windsurf, Cline, Roo Code, Copilot** |
+| **Supported Assistants** | Manual | Single target | **Claude, Cursor, Antigravity, Gemini CLI, Codex CLI, OpenCode, Windsurf, Cline, Roo Code, Copilot, JetBrains (LSP4IJ)** |
 
 ---
 
@@ -632,8 +632,14 @@ skillforge provenance ./skills/my-skill --sigstore
 # Manage a federated organization subregistry and run scripts in Docker or AAIF OpenSandbox
 skillforge org-registry init ./registry-policy.yaml --org acme --namespace com.acme
 skillforge org-registry approve ./registry-policy.yaml --id com.acme/example-skill --path ./skills/example-skill
+pip install cryptography
+skillforge keygen --algorithm ed25519 --out ./registry-signing-key.pem
+skillforge org-registry sign ./registry-policy.yaml --key-file ./registry-signing-key.pem
+skillforge org-registry sync ./registry-policy.yaml --url https://registry.example/policy.yaml --signature-url https://registry.example/policy.yaml.sig --key-file ./registry-signing-key.pem.pub
 skillforge run-sandboxed ./skills/my-skill/scripts/helper.py --backend docker
 ```
+
+Keep the private signing key outside the repository. Registry sync verifies a detached Ed25519 signature over the exact YAML bytes before validating and atomically replacing the local policy. Mirror and signature URLs must use HTTPS.
 
 ---
 

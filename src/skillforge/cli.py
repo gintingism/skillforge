@@ -16,6 +16,7 @@ from .context_linter import lint_project_context
 from .errors import SecurityAuditError, SkillForgeError
 from .evals import detect_trigger_collisions, init_evals, run_evals
 from .mcp_server import run_mcp_server
+from .org_registry_cli import org_registry_command
 from .openapi import import_openapi
 from .optimizer import optimize_skill
 from .registry import BuiltinRegistry, CompositeRegistry, GitRemoteRegistry, LocalRegistry, Registry
@@ -2231,82 +2232,7 @@ def mcp_manifest_command(
         raise typer.Exit(code=1) from exc
 
 
-@app.command("org-registry")
-def org_registry_command(
-    action: str = typer.Argument(..., help="Action: init, validate, check, approve, quarantine, or revoke."),
-    policy_file: Path = typer.Argument(Path("registry-policy.yaml"), help="Path to organization registry-policy.yaml."),
-    org: str = typer.Option("acme", "--org", help="Organization slug (used with init)."),
-    namespace: str = typer.Option("com.acme", "--namespace", help="Verified reverse-domain namespace (used with init)."),
-    entry_id: str | None = typer.Option(None, "--id", help="Registry entry ID (e.g. com.acme/my-skill)."),
-    skill_path: Path | None = typer.Option(None, "--path", help="Local skill directory or SKILL.md (used with check/approve)."),
-    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
-) -> None:
-    """Manage a federated organization subregistry (allowlist, quarantine/approve/revoke, SHA-256 pinning)."""
-    from .org_registry import OrgRegistryPolicy, scaffold_org_registry
-
-    act = action.strip().lower()
-    try:
-        if act == "init":
-            policy = scaffold_org_registry(org=org, domain_ns=namespace)
-            policy.save(policy_file)
-            out = {"initialized": True, "path": str(policy_file), "organization": org, "namespaces": policy.verified_namespaces}
-            typer.echo(json.dumps(out, indent=2) if json_output else f"Initialized organization subregistry policy -> {policy_file}")
-            return
-
-        policy = OrgRegistryPolicy.load(policy_file)
-
-        if act == "validate":
-            issues = policy.validate_governance()
-            passed = len(issues) == 0
-            out = {"passed": passed, "organization": policy.organization, "entries": len(policy.entries), "issues": issues}
-            if json_output:
-                typer.echo(json.dumps(out, indent=2))
-            else:
-                typer.echo(f"Org Registry '{policy.organization}': {'VALID' if passed else 'INVALID'} ({len(issues)} issue(s))")
-                for iss in issues:
-                    typer.echo(f"  - {iss}")
-            if not passed:
-                raise typer.Exit(code=1)
-            return
-
-        if act == "check":
-            if not entry_id or skill_path is None:
-                raise SkillForgeError("org-registry check requires --id <namespace/name> and --path <skill_dir>")
-            pkg = SkillPackage.load(skill_path)
-            res = policy.evaluate_skill_package(entry_id, pkg)
-            if json_output:
-                typer.echo(json.dumps(res, indent=2))
-            else:
-                verdict = "ALLOWED" if res["allowed"] else "DENIED"
-                typer.echo(f"[{verdict}] {res['id']} (status={res['status']}, score={res['audit_score']}/100)")
-                for r in res["reasons"]:
-                    typer.echo(f"  - {r}")
-            if not res["allowed"]:
-                raise typer.Exit(code=1)
-            return
-
-        if act in {"approve", "quarantine", "revoke"}:
-            if not entry_id:
-                raise SkillForgeError(f"org-registry {act} requires --id <namespace/name>")
-            status_map = {"approve": "approved", "quarantine": "quarantine", "revoke": "revoked"}
-            entry = policy.set_status(entry_id, status_map[act])
-            if act == "approve" and skill_path is not None:
-                entry.sha256 = SkillPackage.load(skill_path).compute_sha256()
-            policy.save(policy_file)
-            out = {"updated": True, "entry": entry.to_dict()}
-            if json_output:
-                typer.echo(json.dumps(out, indent=2))
-            else:
-                typer.echo(f"Updated '{entry.id}' -> status={entry.status} (sha256={entry.sha256[:12] or 'unpinned'})")
-            return
-
-        raise SkillForgeError(f"Unknown org-registry action '{action}'. Use: init, validate, check, approve, quarantine, revoke")
-    except (SkillForgeError, OSError) as exc:
-        if json_output:
-            typer.echo(json.dumps({"passed": False, "error": str(exc)}))
-        else:
-            typer.echo(f"Org registry error: {exc}", err=True)
-        raise typer.Exit(code=1) from exc
+app.command("org-registry")(org_registry_command)
 
 
 if __name__ == "__main__":

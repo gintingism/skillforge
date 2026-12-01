@@ -1,0 +1,17 @@
+{
+  "id": "skillforge",
+  "name": "SkillForge",
+  "url": "https://github.com/gintingism/skillforge/tree/main/editors/jetbrains/lsp4ij/skillforge",
+  "programArgs": {
+    "default": "skillforge lsp",
+    "windows": "skillforge.exe lsp"
+  },
+  "fileTypeMappings": [
+    {
+      "fileType": {
+        "patterns": ["SKILL.md"]
+      },
+      "languageId": "markdown"
+    }
+  ]
+}

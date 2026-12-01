@@ -24,7 +24,19 @@ If `skillforge` is not on your `PATH`, set `skillforge.executablePath` in VS Cod
 
 ```bash
 cd editors/vscode
-npm install
-npx @vscode/vsce package
+npm ci
+npm run package
 code --install-extension skillforge-vscode-0.11.0.vsix
 ```
+
+GitHub releases package the extension and publish it when repository secrets `VSCE_PAT` and `OVSX_PAT` are configured. Without those secrets, the workflow uploads the VSIX artifact without publishing.
+
+## JetBrains IDEs
+
+Install the LSP4IJ plugin, then import the SkillForge template from [`../jetbrains/lsp4ij/skillforge/template.json`](../jetbrains/lsp4ij/skillforge/template.json). Install the SkillForge CLI in the environment used by the IDE:
+
+```bash
+pip install agent-skillforge
+```
+
+The template starts `skillforge lsp` for files named `SKILL.md`.
