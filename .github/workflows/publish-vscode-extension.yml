@@ -1,0 +1,70 @@
+name: Publish VS Code extension
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Extension version to package (must match package.json)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+      - name: Install extension dependencies
+        working-directory: editors/vscode
+        run: npm ci
+      - name: Verify release version
+        id: version
+        working-directory: editors/vscode
+        env:
+          RELEASE_VERSION: ${{ github.event.release.tag_name || inputs.version }}
+        run: |
+          version="${RELEASE_VERSION#v}"
+          package_version="$(node -p "require('./package.json').version")"
+          if [ "$version" != "$package_version" ]; then
+            echo "Release version $version does not match package.json version $package_version" >&2
+            exit 1
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+      - name: Package extension
+        working-directory: editors/vscode
+        run: npm run package -- --out "skillforge-vscode-${{ steps.version.outputs.value }}.vsix"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: skillforge-vscode-${{ steps.version.outputs.value }}
+          path: editors/vscode/skillforge-vscode-${{ steps.version.outputs.value }}.vsix
+      - name: Publish to Visual Studio Marketplace
+        working-directory: editors/vscode
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          if [ -z "$VSCE_PAT" ]; then
+            echo "VSCE_PAT is not configured; skipping Visual Studio Marketplace publication."
+            exit 0
+          fi
+          npm run publish -- --pat "$VSCE_PAT"
+      - name: Publish to Open VSX
+        working-directory: editors/vscode
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          if [ -z "$OVSX_PAT" ]; then
+            echo "OVSX_PAT is not configured; skipping Open VSX publication."
+            exit 0
+          fi
+          npm run publish:open-vsx -- "skillforge-vscode-${{ steps.version.outputs.value }}.vsix" --pat "$OVSX_PAT"

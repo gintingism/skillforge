@@ -51,10 +51,14 @@ timeline
 
 ---
 
-## Next Up (v1.0.0 GA Prep)
-- [ ] **Marketplace Publishing:** Publish `editors/vscode` to Visual Studio Marketplace and Open VSX Registry.
-- [ ] **JetBrains LSP Bridge:** Thin IntelliJ/PyCharm plugin manifest wrapping `skillforge lsp`.
-- [ ] **Live Registry Federation Sync:** Remote signed `registry-policy.yaml` mirror pull and automated CI quarantine workflows.
+## v1.0.0 Release Preparation
+- [x] **VS Code Marketplace Packaging:** GitHub release workflow builds a VSIX and publishes to Visual Studio Marketplace or Open VSX when `VSCE_PAT` or `OVSX_PAT` is configured.
+- [x] **JetBrains LSP4IJ Template:** Importable IntelliJ/PyCharm template launches `skillforge lsp` for `SKILL.md` files.
+- [x] **Signed Registry Policy Sync:** `org-registry sign` and `sync` support detached Ed25519 signatures, HTTPS mirrors, policy validation, and atomic replacement.
+- [x] **Registry Policy CI Gate:** Pull requests and pushes validate every `registry-policy.yaml` with the released SkillForge CLI.
+
+## Next Up
+- [ ] **Automated Registry Quarantine:** Quarantine and report policy updates from untrusted upstreams.
 
 ---
 
