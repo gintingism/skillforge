@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import yaml
 
@@ -147,7 +148,10 @@ class OrgRegistryPolicy:
             ns = entry.id.split("/", 1)[0]
             # Mirrored public upstreams must not be renamed into internal verified namespaces
             if entry.upstream and any(ns == vns.rstrip("/*") for vns in self.verified_namespaces):
-                if "github.com" in entry.upstream.lower() and not entry.upstream.lower().startswith(f"https://github.com/{self.organization.lower()}/"):
+                parsed_up = urlparse(entry.upstream.strip())
+                up_host = (parsed_up.hostname or "").lower()
+                org_prefix = f"/{self.organization.lower()}/"
+                if up_host == "github.com" and not parsed_up.path.lower().startswith(org_prefix):
                     issues.append(
                         f"Namespace chain broken for '{entry.id}': external upstream '{entry.upstream}' "
                         f"should preserve its upstream namespace instead of renaming under '{ns}/'"
@@ -184,6 +188,9 @@ class OrgRegistryPolicy:
             allowed = entry.status == "approved"
             if entry.status != "approved":
                 reasons.append(f"Entry '{entry_id}' status is '{entry.status}' (must be 'approved')")
+            elif not entry.sha256:
+                allowed = False
+                reasons.append(f"Approved entry '{entry_id}' is missing a pinned sha256 digest")
             if entry.sha256 and entry.sha256 != actual_sha:
                 allowed = False
                 reasons.append(f"SHA-256 drift: pinned={entry.sha256[:12]}..., actual={actual_sha[:12]}...")

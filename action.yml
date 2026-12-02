@@ -46,6 +46,10 @@ inputs:
     description: 'Lint project instruction files (AGENTS.md, CLAUDE.md, GEMINI.md, etc.)'
     required: false
     default: 'false'
+  version:
+    description: 'Pinned agent-skillforge PyPI version to install'
+    required: false
+    default: '0.11.0'
 
 runs:
   using: 'composite'
@@ -57,34 +61,49 @@ runs:
 
     - name: Install SkillForge
       shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
       run: |
         python -m pip install --upgrade pip
-        python -m pip install agent-skillforge
+        if [ "$INPUT_VERSION" = "latest" ]; then
+          python -m pip install agent-skillforge
+        else
+          python -m pip install "agent-skillforge==${INPUT_VERSION}"
+        fi
 
     - name: Run SkillForge Audit
       shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_STRICT: ${{ inputs.strict }}
+        INPUT_POLICY: ${{ inputs.policy }}
+        INPUT_SARIF: ${{ inputs.sarif }}
       run: |
-        ARGS=("${{ inputs.path }}")
-        if [ "${{ inputs.strict }}" = "true" ]; then
+        ARGS=("$INPUT_PATH")
+        if [ "$INPUT_STRICT" = "true" ]; then
           ARGS+=("--strict")
         fi
-        if [ -n "${{ inputs.policy }}" ]; then
-          ARGS+=("--policy" "${{ inputs.policy }}")
+        if [ -n "$INPUT_POLICY" ]; then
+          ARGS+=("--policy" "$INPUT_POLICY")
         fi
-        if [ -n "${{ inputs.sarif }}" ]; then
-          ARGS+=("--sarif" "${{ inputs.sarif }}")
+        if [ -n "$INPUT_SARIF" ]; then
+          ARGS+=("--sarif" "$INPUT_SARIF")
         fi
         skillforge audit "${ARGS[@]}"
 
     - name: Run SkillForge MCP Audit
       if: ${{ inputs.audit-mcp != '' }}
       shell: bash
+      env:
+        INPUT_AUDIT_MCP: ${{ inputs.audit-mcp }}
+        INPUT_MCP_LOCK: ${{ inputs.mcp-lock }}
+        INPUT_STRICT: ${{ inputs.strict }}
       run: |
-        MCP_ARGS=("${{ inputs.audit-mcp }}")
-        if [ -n "${{ inputs.mcp-lock }}" ]; then
-          MCP_ARGS+=("--verify-lock" "${{ inputs.mcp-lock }}")
+        MCP_ARGS=("$INPUT_AUDIT_MCP")
+        if [ -n "$INPUT_MCP_LOCK" ]; then
+          MCP_ARGS+=("--verify-lock" "$INPUT_MCP_LOCK")
         fi
-        if [ "${{ inputs.strict }}" = "true" ]; then
+        if [ "$INPUT_STRICT" = "true" ]; then
           MCP_ARGS+=("--strict")
         fi
         skillforge audit-mcp "${MCP_ARGS[@]}"
@@ -92,23 +111,31 @@ runs:
     - name: Run Context Rule Drift Check
       if: ${{ inputs.sync-rules-check == 'true' }}
       shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
       run: |
-        skillforge sync-rules "${{ inputs.path }}" --check
+        skillforge sync-rules "$INPUT_PATH" --check
 
     - name: Run Context File Linter
       if: ${{ inputs.lint-context == 'true' }}
       shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
       run: |
-        skillforge lint-context --project "${{ inputs.path }}"
+        skillforge lint-context --project "$INPUT_PATH"
 
     - name: Run SkillForge Doctor
       if: ${{ inputs.doctor == 'true' }}
       shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
       run: |
-        skillforge doctor --project "${{ inputs.path }}"
+        skillforge doctor --project "$INPUT_PATH"
 
     - name: Run SkillForge Token Budget
       if: ${{ inputs.budget == 'true' }}
       shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
       run: |
-        skillforge budget --path "${{ inputs.path }}"
+        skillforge budget --path "$INPUT_PATH"

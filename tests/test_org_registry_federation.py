@@ -176,3 +176,53 @@ def test_registry_signature_output_cannot_overwrite_policy(tmp_path: Path) -> No
     with pytest.raises(SkillForgeError, match="must differ"):
         sign_registry_policy(policy_path, key_path, policy_path)
     assert policy_path.read_bytes() == original
+
+
+def test_invalid_governance_preserves_existing_registry_policy(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    policy_url = "https://registry.example/policy.yaml"
+    signature_url = "https://registry.example/policy.yaml.sig"
+    invalid_policy = (
+        b"organization: acme\n"
+        b"verified_namespaces:\n  - com.acme/*\n"
+        b"entries:\n"
+        b"  - id: com.acme/unpinned\n"
+        b"    kind: skill\n"
+        b"    status: approved\n"
+        b"    sha256: ''\n"
+    )
+    private_key, public_key = SkillSigner.generate_ed25519_keypair()
+    valid_sig = SkillSigner._sign_ed25519(private_key, invalid_policy).encode("ascii")
+
+    def fake_urlopen(request: Request, timeout: int) -> _Response:
+        del timeout
+        url = request.full_url
+        return _Response(invalid_policy if url == policy_url else valid_sig, url)
+
+    monkeypatch.setattr("skillforge.org_registry_federation.urlopen", fake_urlopen)
+    key_path = tmp_path / "registry.pub"
+    key_path.write_text(public_key, encoding="utf-8")
+    destination = tmp_path / "registry-policy.yaml"
+    destination.write_bytes(b"existing trusted policy\n")
+
+    from skillforge.org_registry_federation import sync_signed_registry_policy
+
+    with pytest.raises(SkillForgeError, match="Invalid registry policy"):
+        sync_signed_registry_policy(policy_url, signature_url, key_path, destination)
+    assert destination.read_bytes() == b"existing trusted policy\n"
+
+
+def test_sync_rejects_overwriting_public_key(tmp_path: Path) -> None:
+    from skillforge.org_registry_federation import sync_signed_registry_policy
+
+    key_path = tmp_path / "registry.pub"
+    key_path.write_text("public-key\n", encoding="utf-8")
+    with pytest.raises(SkillForgeError, match="must differ"):
+        sync_signed_registry_policy(
+            "https://registry.example/policy.yaml",
+            "https://registry.example/policy.yaml.sig",
+            key_path,
+            key_path,
+        )

@@ -22,6 +22,14 @@ function activate(context) {
     documentSelector: [
       { scheme: "file", language: "markdown", pattern: "**/SKILL.md" },
       { scheme: "file", language: "markdown", pattern: "**/.agents/skills/**/*.md" },
+      { scheme: "file", language: "markdown", pattern: "**/.claude/skills/**/*.md" },
+      { scheme: "file", language: "markdown", pattern: "**/.cursor/skills/**/*.md" },
+      { scheme: "file", language: "markdown", pattern: "**/.gemini/skills/**/*.md" },
+      { scheme: "file", language: "markdown", pattern: "**/.windsurf/skills/**/*.md" },
+      { scheme: "file", language: "markdown", pattern: "**/.opencode/skills/**/*.md" },
+      { scheme: "file", language: "markdown", pattern: "**/.codex/skills/**/*.md" },
+      { scheme: "file", language: "markdown", pattern: "**/.roo/skills/**/*.md" },
+      { scheme: "file", language: "markdown", pattern: "**/.cline/skills/**/*.md" },
     ],
   };
 
@@ -32,20 +40,28 @@ function activate(context) {
     clientOptions
   );
 
+  function runSkillforgeTask(name, args) {
+    const exec = new vscode.ProcessExecution(getExecutable(), args);
+    const task = new vscode.Task(
+      { type: "skillforge", command: args[0] },
+      vscode.TaskScope.Workspace,
+      name,
+      "SkillForge",
+      exec
+    );
+    return vscode.tasks.executeTask(task);
+  }
+
   context.subscriptions.push(
     vscode.commands.registerCommand("skillforge.audit", (uri) => {
       const target = uri ? vscode.Uri.parse(String(uri)).fsPath : vscode.window.activeTextEditor?.document.uri.fsPath;
       if (!target) return;
-      const term = vscode.window.createTerminal("SkillForge Audit");
-      term.show();
-      term.sendText(`${command} audit "${target}"`);
+      runSkillforgeTask("Audit SKILL.md", ["audit", target]);
     }),
     vscode.commands.registerCommand("skillforge.normalize", () => {
       const target = vscode.window.activeTextEditor?.document.uri.fsPath;
       if (!target) return;
-      const term = vscode.window.createTerminal("SkillForge Normalize");
-      term.show();
-      term.sendText(`${command} normalize "${target}" --write`);
+      runSkillforgeTask("Normalize SKILL.md", ["normalize", target, "--write"]);
     })
   );
 

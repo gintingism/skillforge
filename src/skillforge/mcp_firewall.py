@@ -6,6 +6,7 @@ prompt injections, command smuggling, credential traversal, SSRF, and secret lea
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import subprocess
@@ -15,6 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
+from urllib.parse import urlparse
 
 from .errors import SkillForgeError
 
@@ -131,13 +133,15 @@ class MCPFirewall:
         self.allowed_tools = allowed_tools
         self.audit_log_path = audit_log_path
         self.redact_secrets = redact_secrets
+        self._log_lock = threading.Lock()
 
     def _log_decision(self, decision: FirewallDecision) -> None:
         if self.audit_log_path is None:
             return
-        self.audit_log_path.parent.mkdir(parents=True, exist_ok=True)
-        with self.audit_log_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(decision.to_dict()) + "\n")
+        with self._log_lock:
+            self.audit_log_path.parent.mkdir(parents=True, exist_ok=True)
+            with self.audit_log_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(decision.to_dict()) + "\n")
 
     def _scan_value(self, val: Any, path: str, violations: list[FirewallViolation]) -> None:
         if isinstance(val, str):
@@ -214,7 +218,7 @@ class MCPFirewall:
             return [self._redact_value(item, f"{path}[{idx}]", violations) for idx, item in enumerate(val)]
         return val
 
-    def inspect_request(self, message: dict[str, Any]) -> FirewallDecision:
+    def inspect_request(self, message: dict[str, Any], *, _log: bool = True) -> FirewallDecision:
         """Inspect a client-to-server JSON-RPC request."""
         method = str(message.get("method", "unknown"))
         msg_id = message.get("id")
@@ -263,8 +267,20 @@ class MCPFirewall:
             message_id=msg_id,
             violations=violations,
         )
-        self._log_decision(decision)
+        if _log:
+            self._log_decision(decision)
         return decision
+
+    @staticmethod
+    def _is_private_or_metadata_host(host: str) -> bool:
+        h = host.strip().lower().rstrip(".")
+        if h in ("metadata.google.internal", "localhost", "0.0.0.0"):
+            return True
+        try:
+            ip = ipaddress.ip_address(h)
+            return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_reserved
+        except ValueError:
+            return False
 
     def _scan_file_upload_params(self, val: Any, path: str, violations: list[FirewallViolation]) -> None:
         if isinstance(val, dict):
@@ -280,8 +296,11 @@ class MCPFirewall:
             for key in ("uploadUrl", "downloadUrl"):
                 raw_url = val.get(key)
                 if isinstance(raw_url, str) and raw_url.strip():
-                    low = raw_url.strip().lower()
-                    if _SSRF_TARGETS.search(low) or low.startswith(("http://10.", "http://192.168.", "http://172.16.")):
+                    url_str = raw_url.strip()
+                    low = url_str.lower()
+                    parsed = urlparse(url_str)
+                    host = parsed.hostname or ""
+                    if _SSRF_TARGETS.search(low) or (host and self._is_private_or_metadata_host(host)):
                         violations.append(
                             FirewallViolation(
                                 rule_id="FW-009",
@@ -290,7 +309,7 @@ class MCPFirewall:
                                 field_path=f"{path}.{key}",
                             )
                         )
-                    elif low.startswith("http://") and not low.startswith(("http://localhost", "http://127.0.0.1")):
+                    elif parsed.scheme.lower() == "http":
                         violations.append(
                             FirewallViolation(
                                 rule_id="FW-009",
@@ -447,6 +466,16 @@ class MCPFirewall:
                             out_str = json.dumps(err_frame)
                         else:
                             out_str = json.dumps(sanitized)
+                    elif isinstance(msg, dict) and "method" in msg:
+                        decision = self.inspect_request(msg)
+                        if decision.action == "BLOCK":
+                            if msg.get("id") is not None:
+                                err_frame = self.build_error_response(msg.get("id"), decision)
+                                out_str = json.dumps(err_frame)
+                            else:
+                                continue
+                        else:
+                            out_str = stripped
                     else:
                         out_str = stripped
                 except Exception:
@@ -542,7 +571,7 @@ class MCPFirewall:
             self._log_decision(decision)
             return decision, None
 
-        decision = self.inspect_request(payload)
+        decision = self.inspect_request(payload, _log=False)
 
         # Enforce consistency between MCP 2026-07-28 routing headers and JSON-RPC body
         body_method = str(payload.get("method", ""))
@@ -583,6 +612,7 @@ class MCPFirewall:
                 )
                 decision.action = "BLOCK"
 
+        self._log_decision(decision)
         return decision, payload
 
     def create_http_proxy_server(
@@ -592,6 +622,7 @@ class MCPFirewall:
         host: str = "127.0.0.1",
         port: int = 8787,
         timeout: float = 15.0,
+        max_body_bytes: int = 4 * 1024 * 1024,
     ) -> Any:
         """Build a stdlib ThreadingHTTPServer proxying MCP Streamable-HTTP traffic through the firewall."""
         import urllib.error
@@ -605,7 +636,29 @@ class MCPFirewall:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
-                length = int(self.headers.get("Content-Length", "0"))
+                raw_len = self.headers.get("Content-Length", "0")
+                try:
+                    length = int(raw_len)
+                except ValueError:
+                    err_bytes = json.dumps(
+                        {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Content-Length header"}}
+                    ).encode("utf-8")
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(err_bytes)))
+                    self.end_headers()
+                    self.wfile.write(err_bytes)
+                    return
+                if length < 0 or length > max_body_bytes:
+                    err_bytes = json.dumps(
+                        {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": f"Request body exceeds limit ({max_body_bytes} bytes)"}}
+                    ).encode("utf-8")
+                    self.send_response(413)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(err_bytes)))
+                    self.end_headers()
+                    self.wfile.write(err_bytes)
+                    return
                 body = self.rfile.read(length) if length > 0 else b""
                 req_headers = {k: v for k, v in self.headers.items()}
                 decision, parsed = firewall.inspect_http_request(req_headers, body)

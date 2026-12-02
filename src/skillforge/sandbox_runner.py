@@ -166,6 +166,10 @@ def _wrap_with_bwrap(cmd: list[str], work_dir: Path, guard_dir: Path | None) -> 
         "/proc",
         "--tmpfs",
         "/tmp",
+        "--tmpfs",
+        "/home",
+        "--tmpfs",
+        "/root",
         "--bind",
         str(work_dir),
         str(work_dir),
@@ -226,6 +230,13 @@ def _wrap_with_opensandbox(
     timeout_sec: float = 5.0,
 ) -> list[str]:
     """Build AAIF OpenSandbox CLI invocation command for isolated agent workload execution."""
+    suffix = staged_script.suffix.lower()
+    if suffix in (".js", ".mjs"):
+        interpreter = "node"
+    elif suffix in (".sh", ".bash"):
+        interpreter = "sh"
+    else:
+        interpreter = "python3"
     return [
         "opensandbox",
         "run",
@@ -235,6 +246,7 @@ def _wrap_with_opensandbox(
         "--workdir",
         str(work_dir),
         "--",
+        interpreter,
         str(staged_script),
         *args,
     ]

@@ -39,6 +39,7 @@ classifiers = [
 ]
 requires-python = ">=3.11"
 dependencies = [
+    "cryptography>=42.0",
     "mcp>=2.3.0",
     "PyYAML>=6.0",
     "typer>=0.12",

@@ -8,7 +8,7 @@ This document tracks the current development status, delivered milestones, and f
 
 - **Latest Stable Version:** `v0.11.0`
 - **PyPI Package:** [`agent-skillforge`](https://pypi.org/project/agent-skillforge/)
-- **Release Status:** Production Ready (219 unit tests passing across Python 3.11 and 3.12, `mypy --strict` clean across 35 source files).
+- **Release Status:** Production Ready (CI tested across Python 3.11, 3.12, and 3.13 on Linux plus Windows/macOS smoke tests, `mypy --strict` clean across 37 source files).
 - **Standards Conformance:** Agentic AI Foundation `agentskills.io` (strict 6-field), Agent Plugins 1.0, Model Context Protocol (`2026-07-28` + SEP-2640 `io.modelcontextprotocol/skills` + SEP-2549 `ETag` + SEP-2663/3570 Tasks + SEP-3415 Events + `io.modelcontextprotocol/files` + MCP Apps + Server Cards), Agent2Agent (`A2A` v1.0 JWS), OWASP Agentic Top 10 (`2026` `ASI01`–`ASI10`), OASIS SARIF v2.1.0, CycloneDX v1.6 AIBOM, SPDX v2.3, SLSA v1.0 Provenance (`in-toto` v1, HMAC-SHA256, Ed25519 & Sigstore Fulcio/Rekor online + offline Bundle v0.3), and HOL Guard Supply-Chain Audit.
 
 ---
