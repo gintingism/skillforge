@@ -1394,13 +1394,16 @@ def firewall_mcp(
     from skillforge.mcp_firewall import MCPFirewall, wrap_mcp_config
 
     allowed_set = set(allow_tool) if allow_tool else None
-    fw = MCPFirewall(
-        allowed_tools=allowed_set,
-        audit_log_path=audit_log,
-        redact_secrets=not no_redact,
-        rate_limit_per_min=rate_limit,
-        expected_audience=expected_audience,
-    )
+    fw_kwargs: dict[str, Any] = {
+        "allowed_tools": allowed_set,
+        "audit_log_path": audit_log,
+        "redact_secrets": not no_redact,
+    }
+    if rate_limit is not None:
+        fw_kwargs["rate_limit_per_min"] = rate_limit
+    if expected_audience is not None:
+        fw_kwargs["expected_audience"] = expected_audience
+    fw = MCPFirewall(**fw_kwargs)
 
     try:
         if http_upstream is not None:
