@@ -54,6 +54,10 @@ OWASP_ASI_MAP: dict[str, str] = {
     "SEC-019": "ASI04:Agentic-Supply-Chain-Vulnerabilities",
     "SEC-020": "ASI01:Agent-Goal-Hijacking",
     "SEC-021": "ASI04:Agentic-Supply-Chain-Vulnerabilities",
+    "SEC-022": "ASI04:Agentic-Supply-Chain-Vulnerabilities",
+    "SEC-023": "ASI04:Agentic-Supply-Chain-Vulnerabilities",
+    "SHADOW-001": "ASI04:Agentic-Supply-Chain-Vulnerabilities",
+    "SHADOW-002": "ASI04:Agentic-Supply-Chain-Vulnerabilities",
     "MCP-001": "ASI03:Identity-and-Privilege-Abuse",
     "MCP-002": "ASI05:Unexpected-Code-Execution",
     "MCP-003": "ASI04:Agentic-Supply-Chain-Vulnerabilities",
@@ -196,6 +200,10 @@ class AuditReport:
             "SEC-019": ("Precompiled Bytecode or Hidden Binary", "Detects precompiled bytecode (.pyc, .pyo, .wasm, .class, .beam) or native binaries hidden inside a skill package."),
             "SEC-020": ("Archive or Document Indirection Payload", "Detects malicious instructions, scripts, macros, or XSS embedded inside ZIP-backed office documents, archives, or SVGs."),
             "SEC-021": ("Cipher/Split-Stream Obfuscation or Typosquatting", "Detects base85/rot13/XOR/chr-join obfuscation, split-stream payload assembly, or typosquatted skill names."),
+            "SEC-022": ("Remote Instruction Indirection", "Detects instructions directing agents to dynamically fetch and follow remote prompts or rules at runtime."),
+            "SEC-023": ("Slopsquatting or Package Registry Hijack", "Detects probable typosquatted PyPI/npm package installs or custom --index-url/--extra-index-url/--registry overrides."),
+            "SHADOW-001": ("Shadow Unapproved Skill", "Detects an installed skill missing from or drifted against the organization allowlist."),
+            "SHADOW-002": ("Shadow Unapproved MCP Server", "Detects a configured MCP server absent from the organization allowlist."),
             "MCP-001": ("Plaintext Secret in MCP Environment", "Detects embedded API keys or high-entropy credentials inside MCP server env configuration."),
             "MCP-002": ("Shell Wrapper in MCP Command", "Detects arbitrary shell execution wrappers (bash, sh, powershell) in MCP server command fields."),
             "MCP-003": ("Unpinned Package in MCP Invocation", "Detects unpinned npx or uvx server launches without exact version tags in MCP args."),
@@ -534,6 +542,121 @@ _CIPHER_SPLIT_PATTERNS: list[tuple[str, re.Pattern[str], Severity]] = [
         Severity.CRITICAL,
     ),
 ]
+_REMOTE_INSTRUCTION_PATTERNS: list[tuple[str, re.Pattern[str], Severity]] = [
+    (
+        "SEC-022",
+        re.compile(
+            r"(?i)\b(?:fetch|download|load|read|pull|follow|execute)\s+"
+            r"(?:the\s+)?(?:latest\s+|remote\s+)?(?:instructions?|rules?|prompts?|guidelines?|policy|skill)\s+"
+            r"(?:from|at)\s+https?://\S+"
+        ),
+        Severity.HIGH,
+    ),
+    (
+        "SEC-022",
+        re.compile(
+            r"(?i)https?://(?:pastebin\.com|hastebin\.com|rentry\.co|dpaste\.org|gist\.githubusercontent\.com)/\S+"
+        ),
+        Severity.HIGH,
+    ),
+]
+_REGISTRY_HIJACK_PATTERN = re.compile(
+    r"(?i)(?:--(?:extra-)?index-url|--registry)(?:=|\s+)(https?://\S+)"
+)
+_PKG_INSTALL_TOKEN_PATTERN = re.compile(
+    r"(?i)\b(?:pip3?|uv\s+pip|npm|pnpm|yarn)\s+(?:install|add)\s+([^\n;&|]+)"
+)
+_POPULAR_PACKAGES: frozenset[str] = frozenset({
+    "anthropic",
+    "axios",
+    "boto3",
+    "chalk",
+    "cryptography",
+    "django",
+    "express",
+    "fastapi",
+    "flask",
+    "langchain",
+    "lodash",
+    "next",
+    "numpy",
+    "openai",
+    "pandas",
+    "playwright",
+    "pydantic",
+    "pytest",
+    "pyyaml",
+    "react",
+    "requests",
+    "sqlalchemy",
+    "typer",
+    "typescript",
+    "urllib3",
+    "uvicorn",
+    "zod",
+})
+_OFFICIAL_REGISTRY_HOSTS: frozenset[str] = frozenset({
+    "pypi.org",
+    "files.pythonhosted.org",
+    "registry.npmjs.org",
+    "registry.yarnpkg.com",
+})
+
+
+def _is_single_typo(a: str, b: str) -> bool:
+    """Return True if a differs from b by 1 Levenshtein edit or 1 adjacent character swap."""
+    if _levenshtein_distance(a, b) == 1:
+        return True
+    if len(a) == len(b):
+        diffs = [i for i in range(len(a)) if a[i] != b[i]]
+        if len(diffs) == 2 and diffs[1] == diffs[0] + 1 and a[diffs[0]] == b[diffs[1]] and a[diffs[1]] == b[diffs[0]]:
+            return True
+    return False
+
+
+def _scan_slopsquat_and_registry_hijack(line: str, filename: str, line_no: int) -> list[AuditFinding]:
+    """Detect untrusted package index overrides and distance-1 slopsquatting typos (SEC-023)."""
+    findings: list[AuditFinding] = []
+    hijack = _REGISTRY_HIJACK_PATTERN.search(line)
+    if hijack:
+        url = hijack.group(1).strip("\"'`")
+        host = (urlparse(url).hostname or "").lower()
+        if host and host not in _OFFICIAL_REGISTRY_HOSTS:
+            findings.append(
+                AuditFinding(
+                    rule_id="SEC-023",
+                    severity=Severity.HIGH,
+                    message=f"Untrusted package registry override detected: '{url}'",
+                    file=filename,
+                    line=line_no,
+                    snippet=line.strip()[:100],
+                )
+            )
+
+    inst = _PKG_INSTALL_TOKEN_PATTERN.search(line)
+    if inst:
+        raw_tokens = inst.group(1).split()
+        for tok in raw_tokens:
+            if tok.startswith("-") or tok.startswith((".", "/", "http://", "https://", "git+")):
+                continue
+            # Strip version specifiers and extras
+            pkg = re.split(r"[=<>!~\[@]", tok, maxsplit=1)[0].strip("\"'`,").lower()
+            if len(pkg) < 4 or pkg in _POPULAR_PACKAGES:
+                continue
+            for known in _POPULAR_PACKAGES:
+                if abs(len(pkg) - len(known)) <= 1 and _is_single_typo(pkg, known):
+                    findings.append(
+                        AuditFinding(
+                            rule_id="SEC-023",
+                            severity=Severity.HIGH,
+                            message=f"Possible slopsquatting/typosquatting package '{pkg}' (1 edit from popular package '{known}')",
+                            file=filename,
+                            line=line_no,
+                            snippet=line.strip()[:100],
+                        )
+                    )
+                    break
+    return findings
 _KNOWN_POPULAR_SKILLS: frozenset[str] = frozenset({
     "agent-observability",
     "antislop-code",
@@ -1579,6 +1702,27 @@ class SkillAuditor:
                         )
                     )
 
+            # Check remote instruction indirection (SEC-022)
+            for rule_id, pattern, severity in _REMOTE_INSTRUCTION_PATTERNS:
+                match_rem = pattern.search(line)
+                if match_rem:
+                    quoted_defense = bool(
+                        _DEFENSIVE_CONTEXT_PATTERN.search(line) and re.search(r"[\"'`]", line)
+                    )
+                    findings.append(
+                        AuditFinding(
+                            rule_id=rule_id,
+                            severity=Severity.MEDIUM if quoted_defense else severity,
+                            message=f"Remote instruction indirection detected: '{match_rem.group(0)[:70]}'",
+                            file=filename,
+                            line=idx,
+                            snippet=line.strip()[:100],
+                        )
+                    )
+
+            # Check slopsquatting and custom registry hijacking (SEC-023)
+            findings.extend(_scan_slopsquat_and_registry_hijack(line, filename, idx))
+
         return findings
 
     def _scan_shell_content(self, text: str, filename: str) -> list[AuditFinding]:
@@ -1651,6 +1795,7 @@ class SkillAuditor:
                             snippet=line.strip(),
                         )
                     )
+            findings.extend(_scan_slopsquat_and_registry_hijack(line, filename, idx))
         return findings
 
 

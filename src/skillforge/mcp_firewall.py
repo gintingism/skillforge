@@ -6,12 +6,14 @@ prompt injections, command smuggling, credential traversal, SSRF, and secret lea
 
 from __future__ import annotations
 
+import base64
 import ipaddress
 import json
 import re
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -129,11 +131,17 @@ class MCPFirewall:
         allowed_tools: set[str] | None = None,
         audit_log_path: Path | None = None,
         redact_secrets: bool = True,
+        rate_limit_per_min: int | None = None,
+        expected_audience: str | None = None,
     ) -> None:
         self.allowed_tools = allowed_tools
         self.audit_log_path = audit_log_path
         self.redact_secrets = redact_secrets
+        self.rate_limit_per_min = rate_limit_per_min
+        self.expected_audience = expected_audience
         self._log_lock = threading.Lock()
+        self._rate_lock = threading.Lock()
+        self._call_timestamps: dict[str, list[float]] = {}
 
     def _log_decision(self, decision: FirewallDecision) -> None:
         if self.audit_log_path is None:
@@ -237,6 +245,23 @@ class MCPFirewall:
                         field_path="params.name",
                     )
                 )
+            if self.rate_limit_per_min is not None and self.rate_limit_per_min > 0:
+                bucket_key = tool_name or method
+                now = time.monotonic()
+                with self._rate_lock:
+                    recent = [ts for ts in self._call_timestamps.get(bucket_key, []) if now - ts < 60.0]
+                    if len(recent) >= self.rate_limit_per_min:
+                        violations.append(
+                            FirewallViolation(
+                                rule_id="FW-010",
+                                severity="HIGH",
+                                message=f"Rate limit exceeded for tool '{bucket_key}' ({self.rate_limit_per_min} calls/min)",
+                                field_path="params.name",
+                            )
+                        )
+                    else:
+                        recent.append(now)
+                    self._call_timestamps[bucket_key] = recent
 
         # FW-008: Inspect incoming MCP Event notifications (SEP-3415) for indirect prompt injection
         if method in ("notifications/events", "notifications/tasks", "subscriptions/listen") and isinstance(params, dict):
@@ -611,6 +636,44 @@ class MCPFirewall:
                     )
                 )
                 decision.action = "BLOCK"
+
+        if self.expected_audience:
+            auth_hdr = norm_headers.get("authorization", "").strip()
+            if not auth_hdr.lower().startswith("bearer "):
+                decision.violations.append(
+                    FirewallViolation(
+                        rule_id="FW-010",
+                        severity="HIGH",
+                        message=f"Missing Authorization Bearer JWT for expected MCP audience '{self.expected_audience}'",
+                        field_path="headers.Authorization",
+                    )
+                )
+                decision.action = "BLOCK"
+            else:
+                token = auth_hdr[7:].strip()
+                aud_ok = False
+                parts = token.split(".")
+                if len(parts) == 3:
+                    try:
+                        pad = "=" * (-len(parts[1]) % 4)
+                        claims = json.loads(base64.urlsafe_b64decode(parts[1] + pad).decode("utf-8"))
+                        aud_claim = claims.get("aud") if isinstance(claims, dict) else None
+                        if isinstance(aud_claim, str):
+                            aud_ok = aud_claim == self.expected_audience
+                        elif isinstance(aud_claim, list):
+                            aud_ok = self.expected_audience in aud_claim
+                    except Exception:
+                        aud_ok = False
+                if not aud_ok:
+                    decision.violations.append(
+                        FirewallViolation(
+                            rule_id="FW-010",
+                            severity="CRITICAL",
+                            message=f"JWT audience mismatch or malformed token (expected aud='{self.expected_audience}')",
+                            field_path="headers.Authorization",
+                        )
+                    )
+                    decision.action = "BLOCK"
 
         self._log_decision(decision)
         return decision, payload

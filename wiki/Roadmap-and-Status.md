@@ -56,9 +56,8 @@ timeline
 - [x] **JetBrains LSP4IJ Template:** Importable IntelliJ/PyCharm template launches `skillforge lsp` for `SKILL.md` files.
 - [x] **Signed Registry Policy Sync:** `org-registry sign` and `sync` support detached Ed25519 signatures, HTTPS mirrors, policy validation, and atomic replacement.
 - [x] **Registry Policy CI Gate:** Pull requests and pushes validate every `registry-policy.yaml` with the released SkillForge CLI.
-
-## Next Up
-- [ ] **Automated Registry Quarantine:** Quarantine and report policy updates from untrusted upstreams.
+- [x] **Automated Registry Quarantine:** `org-registry quarantine-untrusted` quarantines untrusted upstream or unpinned policy updates and emits JSON/Markdown CI reports.
+- [x] **2026 Supply-Chain Hardening:** Shadow skill/MCP discovery (`scan-all --org-registry`, `SHADOW-001`/`SHADOW-002`), remote instruction indirection (`SEC-022`), slopsquatting and index hijack checks (`SEC-023`), `llms.txt` weaponized context auditing (`CTX-005`), and MCP Firewall rate limiting plus JWT audience validation (`FW-010`).
 
 ---
 

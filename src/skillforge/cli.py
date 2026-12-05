@@ -1384,6 +1384,8 @@ def firewall_mcp(
     port: int = typer.Option(8787, "--port", help="Bind port for HTTP proxy mode."),
     audit_log: Path | None = typer.Option(None, "--audit-log", "-l", help="Path to write JSONL forensic audit log."),
     allow_tool: list[str] | None = typer.Option(None, "--allow-tool", "-a", help="Restrict allowed MCP tool names."),
+    rate_limit: int | None = typer.Option(None, "--rate-limit", help="Max allowed calls per minute per tool (FW-010)."),
+    expected_audience: str | None = typer.Option(None, "--expected-audience", help="Require HTTP Bearer JWT aud claim matching this MCP server audience (FW-010)."),
     no_redact: bool = typer.Option(False, "--no-redact", help="Disable automatic secret redaction on responses."),
     json_output: bool = typer.Option(False, "--json", help="Emit audit summary as JSON."),
     command: list[str] | None = typer.Argument(None, help="Upstream MCP server command and arguments to proxy."),
@@ -1396,6 +1398,8 @@ def firewall_mcp(
         allowed_tools=allowed_set,
         audit_log_path=audit_log,
         redact_secrets=not no_redact,
+        rate_limit_per_min=rate_limit,
+        expected_audience=expected_audience,
     )
 
     try:
@@ -1767,13 +1771,18 @@ def policy_command(
 def scan_all_command(
     path: Path = typer.Argument(Path("."), help="Workspace root directory to sweep."),
     home: bool = typer.Option(False, "--home", help="Include standard user home IDE directories (~/.claude, ~/.cursor, ~/.gemini, ~/.windsurf)."),
+    org_registry: Path | None = typer.Option(None, "--org-registry", help="Check discovered skills and MCP servers against an organization registry-policy.yaml (flags SHADOW-001/SHADOW-002)."),
     json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON report."),
     sarif_output: Path | None = typer.Option(None, "--sarif", help="Write consolidated OASIS SARIF v2.1.0 report."),
 ) -> None:
     """Sweep project and local IDE directories for all skills and MCP configurations."""
     from .scanner_sweep import run_machine_sweep
 
-    report = run_machine_sweep(project_root=path, include_home=home)
+    try:
+        report = run_machine_sweep(project_root=path, include_home=home, org_registry_path=org_registry)
+    except SkillForgeError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
     if sarif_output is not None:
         sarif_output.parent.mkdir(parents=True, exist_ok=True)
         sarif_output.write_text(json.dumps(report.to_sarif(), indent=2), encoding="utf-8")

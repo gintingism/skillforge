@@ -248,3 +248,87 @@ def scaffold_org_registry(org: str = "acme", domain_ns: str = "com.acme") -> Org
             )
         ],
     )
+
+
+def _is_trusted_upstream(upstream: str, org: str, trusted_prefixes: list[str]) -> bool:
+    up = upstream.strip().lower()
+    if not up:
+        return True
+    parsed = urlparse(up)
+    if parsed.scheme != "https":
+        return False
+    if (parsed.hostname or "").lower() == "github.com" and parsed.path.lower().startswith(f"/{org.lower()}/"):
+        return True
+    return any(up.startswith(prefix.strip().lower()) for prefix in trusted_prefixes if prefix.strip())
+
+
+def quarantine_untrusted_updates(
+    baseline: OrgRegistryPolicy,
+    candidate: OrgRegistryPolicy,
+    *,
+    trusted_upstreams: list[str] | None = None,
+) -> dict[str, Any]:
+    """Quarantine new or mutated policy entries coming from untrusted upstreams or missing SHA-256 pins."""
+    prefixes = trusted_upstreams or []
+    quarantined: list[dict[str, str]] = []
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    for entry in candidate.entries:
+        prev = baseline.find_entry(entry.id)
+        reasons: list[str] = []
+
+        if entry.upstream and not _is_trusted_upstream(entry.upstream, candidate.organization, prefixes):
+            if prev is None or prev.upstream.lower() != entry.upstream.lower() or prev.sha256 != entry.sha256:
+                reasons.append(f"untrusted upstream '{entry.upstream}'")
+
+        if entry.status == "approved" and not entry.sha256:
+            reasons.append("approved entry missing pinned sha256")
+
+        if prev is not None and prev.status == "approved" and entry.status == "approved":
+            if prev.sha256 and entry.sha256 and prev.sha256 != entry.sha256:
+                if not entry.upstream or not _is_trusted_upstream(entry.upstream, candidate.organization, prefixes):
+                    reasons.append(f"sha256 changed ({prev.sha256[:12]} -> {entry.sha256[:12]}) without trusted upstream")
+
+        if reasons and entry.status != "quarantine":
+            prev_status = entry.status
+            entry.status = "quarantine"
+            entry.updated_at = now_iso
+            quarantined.append(
+                {
+                    "id": entry.id,
+                    "previous_status": prev_status,
+                    "new_status": "quarantine",
+                    "upstream": entry.upstream,
+                    "reason": "; ".join(reasons),
+                }
+            )
+
+    return {
+        "organization": candidate.organization,
+        "total_entries": len(candidate.entries),
+        "quarantined_count": len(quarantined),
+        "quarantined": quarantined,
+        "clean": len(quarantined) == 0,
+    }
+
+
+def render_quarantine_markdown(report: dict[str, Any]) -> str:
+    """Render a Markdown summary of automated quarantine actions for CI pull request comments."""
+    org = report.get("organization", "unknown")
+    items = report.get("quarantined", [])
+    if not items:
+        return f"### SkillForge Registry Quarantine Report (`{org}`)\n\nNo untrusted policy updates detected.\n"
+    lines = [
+        f"### SkillForge Registry Quarantine Report (`{org}`)",
+        "",
+        f"Quarantined **{len(items)}** entry/entries pending security review:",
+        "",
+        "| Entry ID | Previous | New | Reason |",
+        "| :--- | :--- | :--- | :--- |",
+    ]
+    for item in items:
+        lines.append(
+            f"| `{item['id']}` | `{item['previous_status']}` | `{item['new_status']}` | {item['reason']} |"
+        )
+    lines.append("")
+    return "\n".join(lines)

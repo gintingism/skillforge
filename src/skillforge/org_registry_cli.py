@@ -8,13 +8,18 @@ from pathlib import Path
 import typer
 
 from .errors import SkillForgeError
-from .org_registry import OrgRegistryPolicy, scaffold_org_registry
+from .org_registry import (
+    OrgRegistryPolicy,
+    quarantine_untrusted_updates,
+    render_quarantine_markdown,
+    scaffold_org_registry,
+)
 from .org_registry_federation import sign_registry_policy, sync_signed_registry_policy
 from .skill import SkillPackage
 
 
 def org_registry_command(
-    action: str = typer.Argument(..., help="Action: init, validate, check, sign, sync, approve, quarantine, or revoke."),
+    action: str = typer.Argument(..., help="Action: init, validate, check, sign, sync, approve, quarantine, revoke, or quarantine-untrusted."),
     policy_file: Path = typer.Argument(Path("registry-policy.yaml"), help="Path to organization registry-policy.yaml."),
     org: str = typer.Option("acme", "--org", help="Organization slug (used with init)."),
     namespace: str = typer.Option("com.acme", "--namespace", help="Verified reverse-domain namespace (used with init)."),
@@ -24,6 +29,10 @@ def org_registry_command(
     signature_url: str | None = typer.Option(None, "--signature-url", help="HTTPS URL of its detached Ed25519 hex signature."),
     key_file: Path | None = typer.Option(None, "--key-file", help="Ed25519 private key for sign or trusted public key for sync."),
     signature_file: Path | None = typer.Option(None, "--signature-file", help="Detached signature output path for sign."),
+    candidate_file: Path | None = typer.Option(None, "--candidate", help="Incoming registry-policy.yaml to compare against baseline (quarantine-untrusted)."),
+    trusted_upstream: list[str] | None = typer.Option(None, "--trusted-upstream", help="Allowed HTTPS upstream URL prefix (repeatable)."),
+    report_md: Path | None = typer.Option(None, "--report-md", help="Write Markdown quarantine summary for CI PR comments."),
+    write: bool = typer.Option(False, "--write", help="Persist quarantined statuses back to the candidate/policy file."),
     json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
 ) -> None:
     """Manage a federated organization subregistry (allowlist, quarantine/approve/revoke, SHA-256 pinning)."""
@@ -99,7 +108,31 @@ def org_registry_command(
                 typer.echo(f"Updated '{entry.id}' -> status={entry.status} (sha256={entry.sha256[:12] or 'unpinned'})")
             return
 
-        raise SkillForgeError(f"Unknown org-registry action '{action}'. Use: init, validate, check, sign, sync, approve, quarantine, revoke")
+        if act == "quarantine-untrusted":
+            target_path = candidate_file or policy_file
+            baseline = OrgRegistryPolicy.load(policy_file) if candidate_file is not None else OrgRegistryPolicy(organization=policy.organization)
+            candidate = OrgRegistryPolicy.load(target_path) if candidate_file is not None else policy
+            q_report = quarantine_untrusted_updates(
+                baseline,
+                candidate,
+                trusted_upstreams=trusted_upstream,
+            )
+            if write and q_report["quarantined_count"] > 0:
+                candidate.save(target_path)
+            if report_md is not None:
+                report_md.parent.mkdir(parents=True, exist_ok=True)
+                report_md.write_text(render_quarantine_markdown(q_report), encoding="utf-8")
+            if json_output:
+                typer.echo(json.dumps(q_report, indent=2))
+            else:
+                typer.echo(render_quarantine_markdown(q_report).rstrip())
+            if not q_report["clean"]:
+                raise typer.Exit(code=1)
+            return
+
+        raise SkillForgeError(
+            f"Unknown org-registry action '{action}'. Use: init, validate, check, sign, sync, approve, quarantine, revoke, quarantine-untrusted"
+        )
     except (SkillForgeError, OSError) as exc:
         if json_output:
             typer.echo(json.dumps({"passed": False, "error": str(exc)}))

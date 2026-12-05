@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .security import AuditReport, SkillAuditor, audit_mcp_config
+from .org_registry import OrgRegistryPolicy
+from .security import AuditFinding, AuditReport, Severity, SkillAuditor, _extract_mcp_servers, audit_mcp_config
 from .skill import SkillPackage
 
 _MCP_FILENAMES = (
@@ -160,6 +162,7 @@ def run_machine_sweep(
     project_root: Path,
     include_home: bool = False,
     extra_roots: list[Path] | None = None,
+    org_registry_path: Path | None = None,
 ) -> SweepReport:
     """Sweep project (and optionally home IDE directories) for all skills and MCP configs."""
     skill_roots: list[Path] = [project_root]
@@ -183,13 +186,58 @@ def run_machine_sweep(
                 skill_roots.append(candidate)
                 mcp_roots.append(candidate)
 
+    org_policy = OrgRegistryPolicy.load(org_registry_path) if org_registry_path is not None else None
+    approved_skills: dict[str, str] = {}
+    approved_mcps: set[str] = set()
+    if org_policy is not None:
+        for entry in org_policy.entries:
+            if entry.status != "approved":
+                continue
+            short_name = entry.id.split("/", 1)[-1].lower()
+            if entry.kind == "mcp":
+                approved_mcps.add(entry.id.lower())
+                approved_mcps.add(short_name)
+            else:
+                approved_skills[entry.id.lower()] = entry.sha256
+                approved_skills[short_name] = entry.sha256
+
     auditor = SkillAuditor()
     skill_dirs = _discover_skill_dirs(skill_roots)
     skill_reports: list[AuditReport] = []
     for sdir in skill_dirs:
         try:
             pkg = SkillPackage.load(sdir)
-            skill_reports.append(auditor.audit_package(pkg))
+            rep = auditor.audit_package(pkg)
+            if org_policy is not None:
+                s_key = pkg.skill.name.lower()
+                if s_key not in approved_skills:
+                    rep.findings.append(
+                        AuditFinding(
+                            rule_id="SHADOW-001",
+                            severity=Severity.HIGH,
+                            message=(
+                                f"Shadow skill '{pkg.skill.name}' is not approved in organization registry "
+                                f"'{org_policy.organization}'"
+                            ),
+                            file=str(sdir / "SKILL.md"),
+                        )
+                    )
+                else:
+                    pinned = approved_skills[s_key]
+                    actual = pkg.compute_sha256()
+                    if not pinned or pinned != actual:
+                        rep.findings.append(
+                            AuditFinding(
+                                rule_id="SHADOW-001",
+                                severity=Severity.HIGH,
+                                message=(
+                                    f"Shadow skill drift: '{pkg.skill.name}' SHA-256 does not match "
+                                    f"approved pin in '{org_policy.organization}'"
+                                ),
+                                file=str(sdir / "SKILL.md"),
+                            )
+                        )
+            skill_reports.append(rep)
         except Exception:
             continue
 
@@ -197,7 +245,23 @@ def run_machine_sweep(
     mcp_reports: list[AuditReport] = []
     for mfile in mcp_files:
         try:
-            mcp_reports.append(audit_mcp_config(mfile))
+            mrep = audit_mcp_config(mfile)
+            if org_policy is not None:
+                raw_cfg = json.loads(mfile.read_text(encoding="utf-8"))
+                for server_name in sorted(_extract_mcp_servers(raw_cfg)):
+                    if server_name.lower() not in approved_mcps:
+                        mrep.findings.append(
+                            AuditFinding(
+                                rule_id="SHADOW-002",
+                                severity=Severity.HIGH,
+                                message=(
+                                    f"Shadow MCP server '{server_name}' is not approved in organization registry "
+                                    f"'{org_policy.organization}'"
+                                ),
+                                file=f"{mfile.name}::{server_name}",
+                            )
+                        )
+            mcp_reports.append(mrep)
         except Exception:
             continue
 

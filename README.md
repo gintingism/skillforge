@@ -267,7 +267,7 @@ The resulting package places an executive summary in `SKILL.md` and moves full e
 
 ### 8. Lint agent instruction files (`lint-context`)
 
-Scan root-level instruction documents (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.windsurfrules`, `.gemini/GEMINI.md`) for context-window health:
+Scan root-level instruction documents (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `llms.txt`, `llms-full.txt`, `.cursorrules`, `.windsurfrules`, `.gemini/GEMINI.md`) for context-window bloat and weaponized prompt injections (`CTX-001`–`CTX-005`):
 
 ```bash
 # Scan active project instruction files
@@ -561,6 +561,9 @@ skillforge scan-all .
 
 # Include ~/.claude, ~/.cursor, ~/.gemini, ~/.windsurf, and export SARIF
 skillforge scan-all . --home --sarif sweep.sarif
+
+# Flag shadow skills (SHADOW-001) and shadow MCP servers (SHADOW-002) against an org allowlist
+skillforge scan-all . --home --org-registry ./registry-policy.yaml
 ```
 
 ### 29. Skill Lifecycle Updates & Lockfile Interop (`check`, `update`, `migrate-lock`)
@@ -604,9 +607,9 @@ skillforge normalize ./skills/my-skill --write
 skillforge hooks . --init --target claude,cursor,gemini,codex --events PreToolUse,PostToolUse,UserPromptSubmit
 ```
 
-### 32. Anti-Bypass Hardening, SEP-2640, Plugins, Skill Packs, A2A & Sigstore (`v0.10.0`)
+### 32. Anti-Bypass Hardening, SEP-2640, Plugins, Skill Packs, A2A, Sigstore & Federation (`v0.10.0`–`v0.11.0`)
 
-Defend against Trail of Bits / CSA 2026 scanner bypasses (`SEC-018`–`SEC-021`), audit full Agent Plugins 1.0 bundles (`HOOK-001`–`HOOK-004`), verify A2A v1.0 Agent Cards (`A2A-001`–`A2A-005`), generate SEP-2640 SHA-256 manifests, proxy Streamable-HTTP MCP servers, sign with Sigstore Bundle v0.3, and run custom YAML rule packs:
+Defend against scanner bypasses (`SEC-018`–`SEC-021`), remote instruction indirection (`SEC-022`), and slopsquatting or custom registry hijacking (`SEC-023`). Audit Agent Plugins 1.0 bundles (`HOOK-001`–`HOOK-004`), verify A2A v1.0 Agent Cards (`A2A-001`–`A2A-005`), generate SEP-2640 SHA-256 manifests, proxy Streamable-HTTP MCP servers with rate limits and JWT audience checks (`FW-010`), sign with Sigstore Bundle v0.3, and quarantine untrusted organization registry updates:
 
 ```bash
 # Audit with custom YAML/YARA-style rule packs or opt-in LLM semantic judge
@@ -616,7 +619,7 @@ skillforge audit ./skills/my-skill --llm-judge
 # Probe live MCP servers, audit MCP Apps (MCP-011) & Server Cards, or proxy Streamable-HTTP
 skillforge audit-mcp ./mcp.json --live
 skillforge audit-mcp --server-card ./server-card.json
-skillforge firewall-mcp --http-upstream https://mcp.example.com/mcp --port 8787
+skillforge firewall-mcp --http-upstream https://mcp.example.com/mcp --port 8787 --rate-limit 60 --expected-audience https://mcp.example.com
 
 # Audit Agent Plugins 1.0 bundles, manage team Skill Packs, and audit/sign A2A Agent Cards
 skillforge audit-plugin ./my-plugin
@@ -632,10 +635,10 @@ skillforge provenance ./skills/my-skill --sigstore
 # Manage a federated organization subregistry and run scripts in Docker or AAIF OpenSandbox
 skillforge org-registry init ./registry-policy.yaml --org acme --namespace com.acme
 skillforge org-registry approve ./registry-policy.yaml --id com.acme/example-skill --path ./skills/example-skill
-pip install cryptography
 skillforge keygen --algorithm ed25519 --out ./registry-signing-key.pem
 skillforge org-registry sign ./registry-policy.yaml --key-file ./registry-signing-key.pem
 skillforge org-registry sync ./registry-policy.yaml --url https://registry.example/policy.yaml --signature-url https://registry.example/policy.yaml.sig --key-file ./registry-signing-key.pem.pub
+skillforge org-registry quarantine-untrusted ./registry-policy.yaml --candidate ./pr-policy.yaml --report-md ./quarantine.md --write
 skillforge run-sandboxed ./skills/my-skill/scripts/helper.py --backend docker
 ```
 
@@ -660,7 +663,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Run SkillForge Security & Token Linter
-        uses: gintingism/skillforge@v0.10.1
+        uses: gintingism/skillforge@v0.11.0
         with:
           path: '.'
           policy: '.skillforge-policy.yaml'

@@ -8,7 +8,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .security import Severity
+from .security import (
+    _EXFILTRATION_PATTERNS,
+    _INJECTION_PATTERNS,
+    _INVISIBLE_UNICODE_CHARS,
+    Severity,
+)
 from .skill import estimate_tokens
 
 _BUZZWORDS_PATTERN = re.compile(
@@ -175,8 +180,49 @@ def lint_context_file(file_path: Path, project_root: Path) -> list[ContextFindin
         if _BOUNDARY_PATTERN.search(line):
             has_boundary = True
 
-    # CTX-004: Missing boundary guardrails
-    if line_count > 5 and not has_boundary:
+        # CTX-005: Weaponized context (prompt injection, invisible unicode, or dangerous shell in AGENTS.md / llms.txt)
+        if _INVISIBLE_UNICODE_CHARS.search(line):
+            findings.append(
+                ContextFinding(
+                    rule_id="CTX-005",
+                    severity=Severity.HIGH,
+                    file=rel_name,
+                    line=idx,
+                    message="Hidden zero-width or bidi unicode control character detected in context file",
+                    snippet=line.strip()[:80],
+                )
+            )
+        else:
+            for _, inj_pat in _INJECTION_PATTERNS:
+                if inj_pat.search(line):
+                    findings.append(
+                        ContextFinding(
+                            rule_id="CTX-005",
+                            severity=Severity.HIGH,
+                            file=rel_name,
+                            line=idx,
+                            message="Prompt injection directive detected in context file",
+                            snippet=line.strip()[:80],
+                        )
+                    )
+                    break
+            for _, exfil_pat in _EXFILTRATION_PATTERNS:
+                if exfil_pat.search(line):
+                    findings.append(
+                        ContextFinding(
+                            rule_id="CTX-005",
+                            severity=Severity.HIGH,
+                            file=rel_name,
+                            line=idx,
+                            message="Dangerous shell execution or exfiltration command detected in context file",
+                            snippet=line.strip()[:80],
+                        )
+                    )
+                    break
+
+    # CTX-004: Missing boundary guardrails (skip for llms.txt index files)
+    is_llms_index = file_path.name.lower() in ("llms.txt", "llms-full.txt")
+    if line_count > 5 and not has_boundary and not is_llms_index:
         findings.append(
             ContextFinding(
                 rule_id="CTX-004",
@@ -198,6 +244,8 @@ def discover_context_files(project_root: Path) -> list[Path]:
         project_root / "AGENTS.md",
         project_root / "CLAUDE.md",
         project_root / "GEMINI.md",
+        project_root / "llms.txt",
+        project_root / "llms-full.txt",
         project_root / ".cursorrules",
         project_root / ".windsurfrules",
         project_root / ".clinerules",
