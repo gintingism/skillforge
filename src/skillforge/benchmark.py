@@ -1,13 +1,12 @@
-"""Multi-model semantic trigger benchmark matrix for agent skills.
+"""Offline lexical and bigram trigger benchmark for agent skills.
 
-Evaluates skill activation precision, recall, F1 score, and false positive rate
-across multiple routing profiles modeling major LLM agent hosts.
+Evaluates skill description activation precision, recall, F1 score, and false
+positive rate across three deterministic matching heuristics.
 """
 
 from __future__ import annotations
 
 import json
-import math
 import re
 import time
 from dataclasses import dataclass, field
@@ -113,7 +112,7 @@ def _extract_bigrams(text: str) -> set[tuple[str, str]]:
 
 
 def _profile_lexical_stem(skill_name: str, description: str, prompt: str) -> bool:
-    """Fast stem intersection matcher (Gemini Flash / lightweight router style)."""
+    """Fast stem intersection matcher (high recall, >= 1 shared stem)."""
     skill_tokens = _tokenize_with_stems(f"{skill_name.replace('-', ' ')} {description}")
     prompt_tokens = _tokenize_with_stems(prompt)
     if skill_name.lower() in prompt.lower():
@@ -121,8 +120,8 @@ def _profile_lexical_stem(skill_name: str, description: str, prompt: str) -> boo
     return len(skill_tokens & prompt_tokens) >= 1
 
 
-def _profile_semantic_weighted(skill_name: str, description: str, prompt: str) -> bool:
-    """Weighted semantic scorer (Claude Sonnet router style: stems + bigrams + trigger clauses)."""
+def _profile_weighted_bigram(skill_name: str, description: str, prompt: str) -> bool:
+    """Weighted stem and bigram matcher balancing precision and recall."""
     if skill_name.lower() in prompt.lower():
         return True
     name_parts = set(_tokenize_with_stems(skill_name.replace("-", " ")))
@@ -137,8 +136,8 @@ def _profile_semantic_weighted(skill_name: str, description: str, prompt: str) -
     return score >= 1.2
 
 
-def _profile_strict_precision(skill_name: str, description: str, prompt: str) -> bool:
-    """High-specificity router (GPT strict tool selector style: minimizes false positives)."""
+def _profile_strict_overlap(skill_name: str, description: str, prompt: str) -> bool:
+    """Strict token overlap matcher (>= 2 shared stems to limit false positives)."""
     if skill_name.lower() in prompt.lower():
         return True
     skill_tokens = _tokenize_with_stems(f"{skill_name.replace('-', ' ')} {description}")
@@ -151,9 +150,9 @@ def _profile_strict_precision(skill_name: str, description: str, prompt: str) ->
 
 
 _DEFAULT_PROFILES: dict[str, Callable[[str, str, str], bool]] = {
-    "claude-sonnet-router": _profile_semantic_weighted,
-    "gemini-flash-router": _profile_lexical_stem,
-    "gpt-strict-router": _profile_strict_precision,
+    "weighted-bigram": _profile_weighted_bigram,
+    "lexical-stem": _profile_lexical_stem,
+    "strict-overlap": _profile_strict_overlap,
 }
 
 
@@ -162,8 +161,8 @@ def _default_benchmark_cases(pkg: SkillPackage) -> list[dict[str, Any]]:
     name = pkg.skill.name
     readable_name = name.replace("-", " ")
     desc = pkg.skill.description
-    desc_Tokens = sorted(_tokenize_with_stems(desc))
-    kw_sample = " ".join(desc_Tokens[:4]) if desc_Tokens else readable_name
+    desc_tokens = sorted(_tokenize_with_stems(desc))
+    kw_sample = " ".join(desc_tokens[:4]) if desc_tokens else readable_name
 
     return [
         {

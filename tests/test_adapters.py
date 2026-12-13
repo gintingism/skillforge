@@ -6,7 +6,6 @@ from skillforge.adapters import (
     AgentsMarkdownAdapter,
     AntigravityAdapter,
     ClaudeAdapter,
-    ClineAdapter,
     CopilotAdapter,
     CursorAdapter,
     UniversalAgentsAdapter,

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .errors import SkillForgeError
 from .org_registry import OrgRegistryPolicy
 from .security import AuditFinding, AuditReport, Severity, SkillAuditor, _extract_mcp_servers, audit_mcp_config
 from .skill import SkillPackage
@@ -238,7 +239,7 @@ def run_machine_sweep(
                             )
                         )
             skill_reports.append(rep)
-        except Exception:
+        except (SkillForgeError, OSError):
             continue
 
     mcp_files = _discover_mcp_files(mcp_roots)
@@ -262,7 +263,7 @@ def run_machine_sweep(
                             )
                         )
             mcp_reports.append(mrep)
-        except Exception:
+        except (SkillForgeError, OSError):
             continue
 
     return SweepReport(

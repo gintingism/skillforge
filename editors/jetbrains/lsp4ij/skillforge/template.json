@@ -9,7 +9,7 @@
   "fileTypeMappings": [
     {
       "fileType": {
-        "patterns": ["SKILL.md"]
+        "patterns": ["SKILL.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md", "llms.txt", "llms-full.txt"]
       },
       "languageId": "markdown"
     }

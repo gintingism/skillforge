@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from skillforge.adapters import ClaudeCodeAdapter, CopilotAdapter, CursorAdapter, detect_adapters
+from skillforge.adapters import ClaudeCodeAdapter, CursorAdapter, detect_adapters
 from skillforge.evals import run_evals
 from skillforge.registry import BuiltinRegistry, CompositeRegistry, LocalRegistry
 from skillforge.security import SkillAuditor

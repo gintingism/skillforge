@@ -133,12 +133,14 @@ class MCPFirewall:
         redact_secrets: bool = True,
         rate_limit_per_min: int | None = None,
         expected_audience: str | None = None,
+        jwt_public_key_pem: str | None = None,
     ) -> None:
         self.allowed_tools = allowed_tools
         self.audit_log_path = audit_log_path
         self.redact_secrets = redact_secrets
         self.rate_limit_per_min = rate_limit_per_min
         self.expected_audience = expected_audience
+        self.jwt_public_key_pem = jwt_public_key_pem
         self._log_lock = threading.Lock()
         self._rate_lock = threading.Lock()
         self._call_timestamps: dict[str, list[float]] = {}
@@ -549,6 +551,46 @@ class MCPFirewall:
 
         return proc.returncode or 0
 
+    @staticmethod
+    def _b64url_decode(segment: str) -> bytes:
+        pad = "=" * (-len(segment) % 4)
+        return base64.urlsafe_b64decode(segment + pad)
+
+    @classmethod
+    def _verify_jwt_signature(cls, token: str, public_key_pem: str) -> tuple[bool, str]:
+        """Verify JWS signature (EdDSA, RS256, ES256) against a PEM public key."""
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
+        from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+
+        parts = token.split(".")
+        if len(parts) != 3:
+            return False, "malformed JWT (expected 3 segments)"
+        try:
+            header = json.loads(cls._b64url_decode(parts[0]).decode("utf-8"))
+            alg = str(header.get("alg", "")) if isinstance(header, dict) else ""
+            signing_input = f"{parts[0]}.{parts[1]}".encode("ascii")
+            sig_bytes = cls._b64url_decode(parts[2])
+            pub_key = serialization.load_pem_public_key(public_key_pem.encode("utf-8"))
+        except Exception as exc:
+            return False, f"invalid JWT or public key: {exc}"
+
+        try:
+            if isinstance(pub_key, ed25519.Ed25519PublicKey) and alg in ("EdDSA", ""):
+                pub_key.verify(sig_bytes, signing_input)
+            elif isinstance(pub_key, rsa.RSAPublicKey) and alg == "RS256":
+                pub_key.verify(sig_bytes, signing_input, padding.PKCS1v15(), hashes.SHA256())
+            elif isinstance(pub_key, ec.EllipticCurvePublicKey) and alg == "ES256" and len(sig_bytes) == 64:
+                r = int.from_bytes(sig_bytes[:32], "big")
+                s = int.from_bytes(sig_bytes[32:], "big")
+                pub_key.verify(encode_dss_signature(r, s), signing_input, ec.ECDSA(hashes.SHA256()))
+            else:
+                return False, f"unsupported JWT algorithm '{alg}' for key type"
+        except InvalidSignature:
+            return False, "JWT cryptographic signature verification failed"
+        return True, ""
+
     def inspect_http_request(
         self,
         headers: dict[str, str],
@@ -637,43 +679,56 @@ class MCPFirewall:
                 )
                 decision.action = "BLOCK"
 
-        if self.expected_audience:
+        if self.expected_audience or self.jwt_public_key_pem:
             auth_hdr = norm_headers.get("authorization", "").strip()
             if not auth_hdr.lower().startswith("bearer "):
                 decision.violations.append(
                     FirewallViolation(
                         rule_id="FW-010",
                         severity="HIGH",
-                        message=f"Missing Authorization Bearer JWT for expected MCP audience '{self.expected_audience}'",
+                        message="Missing Authorization Bearer JWT for MCP HTTP authentication",
                         field_path="headers.Authorization",
                     )
                 )
                 decision.action = "BLOCK"
             else:
                 token = auth_hdr[7:].strip()
-                aud_ok = False
-                parts = token.split(".")
-                if len(parts) == 3:
-                    try:
-                        pad = "=" * (-len(parts[1]) % 4)
-                        claims = json.loads(base64.urlsafe_b64decode(parts[1] + pad).decode("utf-8"))
-                        aud_claim = claims.get("aud") if isinstance(claims, dict) else None
-                        if isinstance(aud_claim, str):
-                            aud_ok = aud_claim == self.expected_audience
-                        elif isinstance(aud_claim, list):
-                            aud_ok = self.expected_audience in aud_claim
-                    except Exception:
-                        aud_ok = False
-                if not aud_ok:
-                    decision.violations.append(
-                        FirewallViolation(
-                            rule_id="FW-010",
-                            severity="CRITICAL",
-                            message=f"JWT audience mismatch or malformed token (expected aud='{self.expected_audience}')",
-                            field_path="headers.Authorization",
+                if self.jwt_public_key_pem:
+                    sig_ok, sig_err = self._verify_jwt_signature(token, self.jwt_public_key_pem)
+                    if not sig_ok:
+                        decision.violations.append(
+                            FirewallViolation(
+                                rule_id="FW-010",
+                                severity="CRITICAL",
+                                message=sig_err,
+                                field_path="headers.Authorization",
+                            )
                         )
-                    )
-                    decision.action = "BLOCK"
+                        decision.action = "BLOCK"
+
+                if self.expected_audience:
+                    aud_ok = False
+                    parts = token.split(".")
+                    if len(parts) == 3:
+                        try:
+                            claims = json.loads(self._b64url_decode(parts[1]).decode("utf-8"))
+                            aud_claim = claims.get("aud") if isinstance(claims, dict) else None
+                            if isinstance(aud_claim, str):
+                                aud_ok = aud_claim == self.expected_audience
+                            elif isinstance(aud_claim, list):
+                                aud_ok = self.expected_audience in aud_claim
+                        except Exception:
+                            aud_ok = False
+                    if not aud_ok:
+                        decision.violations.append(
+                            FirewallViolation(
+                                rule_id="FW-010",
+                                severity="CRITICAL",
+                                message=f"JWT audience mismatch or malformed token (expected aud='{self.expected_audience}')",
+                                field_path="headers.Authorization",
+                            )
+                        )
+                        decision.action = "BLOCK"
 
         self._log_decision(decision)
         return decision, payload

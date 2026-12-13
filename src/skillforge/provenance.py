@@ -13,10 +13,10 @@ from pathlib import Path
 from typing import Any
 
 from skillforge import __version__
-from skillforge.errors import SkillForgeError
-from skillforge.security import SkillAuditor
-from skillforge.signing import SkillSigner
-from skillforge.skill import SkillPackage
+from .errors import SkillForgeError
+from .security import SkillAuditor
+from .signing import SkillSigner
+from .skill import SkillPackage
 
 PROVENANCE_FILENAME = "provenance.intoto.jsonl"
 INTOTO_STATEMENT_TYPE = "https://in-toto.io/Statement/v1"

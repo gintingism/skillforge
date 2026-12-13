@@ -83,12 +83,18 @@ def test_ed25519_sign_and_verify_roundtrip(tmp_path: Path) -> None:
 
 
 def test_sandbox_runner_shell_and_extension_validation(tmp_path: Path) -> None:
+    import shutil
+
     sh_script = tmp_path / "ok.sh"
     sh_script.write_text("#!/usr/bin/env bash\necho 'sandbox-sh-ok'\n", encoding="utf-8")
-    res = run_in_sandbox(sh_script, use_os_jail=False)
-    assert res.passed is True
-    assert "sandbox-sh-ok" in res.stdout
-    assert res.backend == "subprocess-env-jail"
+    if shutil.which("bash"):
+        res = run_in_sandbox(sh_script, use_os_jail=False)
+        assert res.passed is True
+        assert "sandbox-sh-ok" in res.stdout
+        assert res.backend == "subprocess-env-jail"
+    else:
+        with pytest.raises(SkillForgeError, match="Bash runtime"):
+            run_in_sandbox(sh_script, use_os_jail=False)
 
     bad_script = tmp_path / "bad.rb"
     bad_script.write_text("puts 'hi'\n", encoding="utf-8")

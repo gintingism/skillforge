@@ -8,8 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from skillforge.errors import SkillForgeError
-from skillforge.security import Severity
+from .errors import SkillForgeError
+from .security import Severity
 
 SYNC_HEADER_PREFIX = "<!-- skillforge-sync-sha256: "
 SYNC_HEADER_SUFFIX = " -->"

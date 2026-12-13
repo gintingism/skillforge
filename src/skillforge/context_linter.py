@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -97,23 +96,9 @@ class ContextReport:
         return "\n".join(lines)
 
 
-def lint_context_file(file_path: Path, project_root: Path) -> list[ContextFinding]:
-    """Lint an individual context instruction file."""
+def lint_context_text(content: str, rel_name: str, *, has_manifest: bool = False) -> list[ContextFinding]:
+    """Lint raw text of an instruction or llms.txt context document."""
     findings: list[ContextFinding] = []
-    rel_name = file_path.relative_to(project_root).as_posix()
-    try:
-        content = file_path.read_text(encoding="utf-8")
-    except OSError as exc:
-        findings.append(
-            ContextFinding(
-                rule_id="CTX-000",
-                severity=Severity.HIGH,
-                file=rel_name,
-                message=f"Unable to read context file: {exc}",
-            )
-        )
-        return findings
-
     lines = content.splitlines()
     line_count = len(lines)
 
@@ -132,12 +117,6 @@ def lint_context_file(file_path: Path, project_root: Path) -> list[ContextFindin
                 snippet=f"Total lines: {line_count}",
             )
         )
-
-    # Check for redundant manifests in repository
-    has_manifest = any(
-        (project_root / m).is_file()
-        for m in ("package.json", "pyproject.toml", "Cargo.toml", "go.mod", "requirements.txt")
-    )
 
     has_boundary = False
 
@@ -221,7 +200,7 @@ def lint_context_file(file_path: Path, project_root: Path) -> list[ContextFindin
                     break
 
     # CTX-004: Missing boundary guardrails (skip for llms.txt index files)
-    is_llms_index = file_path.name.lower() in ("llms.txt", "llms-full.txt")
+    is_llms_index = Path(rel_name).name.lower() in ("llms.txt", "llms-full.txt")
     if line_count > 5 and not has_boundary and not is_llms_index:
         findings.append(
             ContextFinding(
@@ -236,6 +215,28 @@ def lint_context_file(file_path: Path, project_root: Path) -> list[ContextFindin
         )
 
     return findings
+
+
+def lint_context_file(file_path: Path, project_root: Path) -> list[ContextFinding]:
+    """Lint an individual context instruction file."""
+    rel_name = file_path.relative_to(project_root).as_posix()
+    try:
+        content = file_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        return [
+            ContextFinding(
+                rule_id="CTX-000",
+                severity=Severity.HIGH,
+                file=rel_name,
+                message=f"Unable to read context file: {exc}",
+            )
+        ]
+
+    has_manifest = any(
+        (project_root / m).is_file()
+        for m in ("package.json", "pyproject.toml", "Cargo.toml", "go.mod", "requirements.txt")
+    )
+    return lint_context_text(content, rel_name, has_manifest=has_manifest)
 
 
 def discover_context_files(project_root: Path) -> list[Path]:

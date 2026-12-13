@@ -52,8 +52,8 @@ SkillForge separates portable skill specifications from assistant-specific direc
    - `Skill`: Represents the parsed metadata (`name`, `description`, `license`, `compatibility`, `metadata`, `allowed-tools`) and body text.
    - `SkillPackage`: Represents the multi-file directory bundle containing execution helper scripts (`scripts/`), in-depth reference documentation (`references/`), and static assets (`assets/`).
 
-2. **Security Engine (`security.py`):**
-   - Evaluates packages and raw content before execution or installation.
+2. **Security Engine (`security.py`, `mcp_audit.py`):**
+   - Evaluates skill packages, MCP configs, and raw text before execution or installation.
    - Decoupled from network and filesystem access so it can be called synchronously in CLI commands or asynchronously via MCP tools.
 
 3. **Registries (`registry.py`):**

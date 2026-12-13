@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from skillforge import __version__
-from skillforge.security import AuditFinding, AuditReport, Severity, SkillAuditor, audit_mcp_config
-from skillforge.skill import SkillPackage
+from .security import AuditFinding, AuditReport, Severity, SkillAuditor, audit_mcp_config
+from .skill import SkillPackage
 
 
 @dataclass(frozen=True, slots=True)

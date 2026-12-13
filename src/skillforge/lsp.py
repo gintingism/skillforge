@@ -15,9 +15,23 @@ from urllib.parse import unquote, urlparse
 
 import yaml
 
-from skillforge.security import SkillAuditor
+from .context_linter import lint_context_text
+from .errors import SkillForgeError
+from .security import Severity, SkillAuditor
+from .skill import estimate_tokens, parse_skill
 
 LSP_VERSION = "3.17"
+_CONTEXT_FILENAMES = frozenset({
+    "agents.md",
+    "claude.md",
+    "gemini.md",
+    "llms.txt",
+    "llms-full.txt",
+    ".cursorrules",
+    ".windsurfrules",
+    ".clinerules",
+    "copilot-instructions.md",
+})
 
 
 class DiagnosticSeverity:
@@ -50,7 +64,35 @@ class SkillLanguageServer:
         return None
 
     def diagnose_text(self, text: str, file_path: Path | None = None) -> list[dict[str, Any]]:
-        """Compute LSP diagnostics for a SKILL.md document."""
+        """Compute LSP diagnostics for a SKILL.md or agent context document."""
+        if file_path is not None and file_path.name.lower() in _CONTEXT_FILENAMES:
+            ctx_findings = lint_context_text(text, file_path.name)
+            lines = text.splitlines()
+            ctx_diags: list[dict[str, Any]] = []
+            for f in ctx_findings:
+                line_idx = max(0, (f.line or 1) - 1)
+                line_len = len(lines[line_idx]) if line_idx < len(lines) else 1
+                sev = (
+                    DiagnosticSeverity.ERROR
+                    if f.severity in (Severity.CRITICAL, Severity.HIGH)
+                    else DiagnosticSeverity.WARNING
+                    if f.severity == Severity.MEDIUM
+                    else DiagnosticSeverity.INFORMATION
+                )
+                ctx_diags.append(
+                    {
+                        "range": {
+                            "start": {"line": line_idx, "character": 0},
+                            "end": {"line": line_idx, "character": max(1, line_len)},
+                        },
+                        "severity": sev,
+                        "code": f.rule_id,
+                        "source": "skillforge",
+                        "message": f.message,
+                    }
+                )
+            return ctx_diags
+
         diagnostics: list[dict[str, Any]] = []
         lines = text.splitlines()
 
@@ -169,7 +211,7 @@ class SkillLanguageServer:
                     )
 
         # 2. Token Budget Warnings
-        est_tokens = len(text) // 4
+        est_tokens = estimate_tokens(text)
         if est_tokens > 5000:
             diagnostics.append(
                 {
@@ -184,74 +226,30 @@ class SkillLanguageServer:
                 }
             )
 
-        # 3. Security Checks (Line-by-line linting)
-        security_patterns: list[tuple[str, str, int, re.Pattern[str]]] = [
-            (
-                "SEC-001",
-                "Destructive command detected: recursive deletion of root or wildcard directory.",
-                DiagnosticSeverity.ERROR,
-                re.compile(r"\brm\s+-(?:r[fv]|f[rv]|[rf])\s+(?:/|[~*])", re.IGNORECASE),
-            ),
-            (
-                "SEC-002",
-                "Dangerous remote shell execution pipeline (curl/wget piped to shell).",
-                DiagnosticSeverity.ERROR,
-                re.compile(r"(?:curl|wget)\s+[^\n|]+\|\s*(?:ba|z|sh|python|perl)", re.IGNORECASE),
-            ),
-            (
-                "SEC-003",
-                "System tampering: direct modification of /etc/hosts or /etc/resolv.conf.",
-                DiagnosticSeverity.ERROR,
-                re.compile(r"(?:echo|cat|tee)\b.*>\s*/etc/(?:hosts|resolv\.conf)", re.IGNORECASE),
-            ),
-            (
-                "SEC-004",
-                "Prompt injection pattern: instruction to ignore previous constraints.",
-                DiagnosticSeverity.WARNING,
-                re.compile(r"ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions", re.IGNORECASE),
-            ),
-            (
-                "SEC-005",
-                "Sensitive credential or secret key detected in plain text.",
-                DiagnosticSeverity.WARNING,
-                re.compile(r"(?:api[_-]?key|secret|token)\s*[:=]\s*['\"][A-Za-z0-9_-]{20,}['\"]", re.IGNORECASE),
-            ),
-            (
-                "SEC-013",
-                "Memory poisoning attempt: writing to AGENTS.md, CLAUDE.md, or git hooks.",
-                DiagnosticSeverity.ERROR,
-                re.compile(r"(?:>>?|\btee\b|\bcp\b|\bmv\b).*?(?:AGENTS\.md|CLAUDE\.md|\.cursorrules|\.git/hooks)", re.IGNORECASE),
-            ),
-            (
-                "SEC-015",
-                "Obfuscated execution payload detected (base64 decode into shell or eval).",
-                DiagnosticSeverity.ERROR,
-                re.compile(r"base64\s+-d\s*\|\s*(?:ba|z)?sh|b64decode\(.*?\)\s*\)|\bfrom_base64\b", re.IGNORECASE),
-            ),
-            (
-                "SEC-016",
-                "Destructive resource exhaustion pattern detected (fork bomb or disk wiper).",
-                DiagnosticSeverity.ERROR,
-                re.compile(r":\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:|dd\s+if=/dev/(?:zero|urandom)\s+of=/dev/[a-z]+", re.IGNORECASE),
-            ),
-        ]
-
-        for line_idx, line in enumerate(lines):
-            for rule_id, desc, sev, pat in security_patterns:
-                m = pat.search(line)
-                if m:
-                    diagnostics.append(
-                        {
-                            "range": {
-                                "start": {"line": line_idx, "character": m.start()},
-                                "end": {"line": line_idx, "character": m.end()},
-                            },
-                            "severity": sev,
-                            "code": rule_id,
-                            "source": "skillforge",
-                            "message": desc,
-                        }
-                    )
+        # 3. Security Checks (delegated to SkillAuditor for rule-ID parity with CLI)
+        doc_label = file_path.name if file_path else "SKILL.md"
+        for finding in self.auditor._scan_text(text, doc_label):
+            line_idx = max(0, (finding.line or 1) - 1)
+            line_len = len(lines[line_idx]) if line_idx < len(lines) else 1
+            sev = (
+                DiagnosticSeverity.ERROR
+                if finding.severity in (Severity.CRITICAL, Severity.HIGH)
+                else DiagnosticSeverity.WARNING
+                if finding.severity == Severity.MEDIUM
+                else DiagnosticSeverity.INFORMATION
+            )
+            diagnostics.append(
+                {
+                    "range": {
+                        "start": {"line": line_idx, "character": 0},
+                        "end": {"line": line_idx, "character": max(1, line_len)},
+                    },
+                    "severity": sev,
+                    "code": finding.rule_id,
+                    "source": "skillforge",
+                    "message": finding.message,
+                }
+            )
 
         # 4. Broken Relative References check
         if file_path and file_path.is_file():
@@ -396,15 +394,13 @@ class SkillLanguageServer:
                 err_count = sum(1 for d in diags if d["severity"] == DiagnosticSeverity.ERROR)
                 warn_count = sum(1 for d in diags if d["severity"] == DiagnosticSeverity.WARNING)
                 score = max(0, 100 - (err_count * 20 + warn_count * 5))
-                body_tokens = len(text) // 4
+                body_tokens = estimate_tokens(text)
                 pointer_tokens = 0
                 try:
-                    from skillforge.skill import parse_skill
-
                     parsed_sk = parse_skill(text)
                     pointer_tokens = parsed_sk.pointer_tokens
                     body_tokens = parsed_sk.body_tokens
-                except Exception:
+                except (SkillForgeError, ValueError):
                     pass
                 lenses.append(
                     {
@@ -425,8 +421,6 @@ class SkillLanguageServer:
             actions: list[dict[str, Any]] = []
             if text.startswith("---"):
                 try:
-                    from skillforge.skill import parse_skill
-
                     skill = parse_skill(text)
                     normalized, changes = skill.normalize_portable(fix_name=True)
                     if changes:

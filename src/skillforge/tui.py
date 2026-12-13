@@ -16,10 +16,10 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from skillforge.adapters import detect_adapters
-from skillforge.registry import BuiltinRegistry
-from skillforge.security import SkillAuditor
-from skillforge.skill import SkillPackage
+from .adapters import detect_adapters
+from .registry import BuiltinRegistry
+from .security import SkillAuditor
+from .skill import SkillPackage
 
 
 def create_token_bar(used_tokens: int, max_tokens: int, width: int = 24) -> str:

@@ -5,7 +5,7 @@ from pathlib import Path
 from typer.testing import CliRunner
 
 from skillforge.cli import app
-from skillforge.remote_index import RemoteIndex, RemoteSkillRecord
+from skillforge.remote_index import RemoteIndex
 
 
 def test_default_index_contains_curated_skills(tmp_path: Path) -> None:

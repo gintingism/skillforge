@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 from skillforge.benchmark import run_benchmark
 from skillforge.cli import app
 from skillforge.mcp_firewall import MCPFirewall
-from skillforge.optimizer import refactor_progressive_skill, verify_semantic_preservation
+from skillforge.optimizer import verify_semantic_preservation
 from skillforge.sandbox_runner import run_in_sandbox
 from skillforge.skill import SkillPackage
 

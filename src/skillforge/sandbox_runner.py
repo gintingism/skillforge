@@ -144,7 +144,9 @@ def _resolve_runtime_command(staged_script: Path, args: list[str]) -> tuple[list
     if suffix == ".py" or suffix == "":
         return [sys.executable, str(staged_script), *args], "python-capability-jail"
     if suffix in (".sh", ".bash"):
-        bash_bin = shutil.which("bash") or "/bin/bash"
+        bash_bin = shutil.which("bash")
+        if not bash_bin:
+            raise SkillForgeError("Bash runtime ('bash') not found for .sh/.bash sandbox execution.")
         return [bash_bin, str(staged_script), *args], "subprocess-env-jail"
     if suffix in (".js", ".mjs"):
         node_bin = shutil.which("node")

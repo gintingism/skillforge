@@ -13,9 +13,18 @@ import typer
 
 from .adapters import detect_adapters
 from .context_linter import lint_project_context
-from .errors import SecurityAuditError, SkillForgeError
+from .errors import SkillForgeError
 from .evals import detect_trigger_collisions, init_evals, run_evals
 from .mcp_server import run_mcp_server
+from .cli_mcp import firewall_mcp_command, mcp_manifest_command
+from .cli_supply_chain import (
+    keygen_command,
+    provenance_command,
+    sign_artifact_command,
+    sync_rules_command,
+    verify_provenance_command,
+    verify_sig_command,
+)
 from .org_registry_cli import org_registry_command
 from .openapi import import_openapi
 from .optimizer import optimize_skill
@@ -572,6 +581,7 @@ def add(
     project: Path = typer.Option(Path("."), "--project", "-p", help="Target project root."),
     global_install: bool = typer.Option(False, "--global", "-g", help="Install into global assistant configuration."),
     skip_audit: bool = typer.Option(False, "--skip-audit", help="Skip security auditing before install."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview 5-point security and token summary without installing."),
 ) -> None:
     """Fetch, security-audit, and install a skill directly from a remote GitHub or Git repository."""
     try:
@@ -579,14 +589,24 @@ def add(
         remote_reg = GitRemoteRegistry()
         package = remote_reg.fetch_skill(spec)
 
-        if not skip_audit:
+        report = None if skip_audit else SkillAuditor().audit_package(package)
+        if report is not None:
             typer.echo(f"Auditing security of '{package.skill.name}'...")
-            report = SkillAuditor().audit_package(package)
             if not report.passed:
                 typer.echo("Security audit FAILED:", err=True)
                 typer.echo(report.render_text(), err=True)
                 raise typer.Exit(code=1)
             typer.echo(f"Security audit passed (Score: {report.score}/100)")
+
+        if dry_run:
+            allowed_tools = package.skill.metadata.get("allowed-tools", "unrestricted/none")
+            typer.echo(f"\n5-Check Pre-Install Preview: {package.skill.name}")
+            typer.echo(f"  1. Audit Score:    {report.score if report else 'SKIPPED'}/100 ({len(report.findings) if report else 0} findings)")
+            typer.echo(f"  2. Allowed Tools:  {allowed_tools}")
+            typer.echo(f"  3. Bundled Files:  {len(package.scripts)} scripts, {len(package.references)} references, {len(package.assets)} assets")
+            typer.echo(f"  4. Context Cost:   ~{package.skill.pointer_tokens} pointer tok / ~{package.skill.body_tokens} body tok")
+            typer.echo(f"  5. Source Commit:  {package.commit_sha or 'unpinned'}")
+            return
 
         adapters = detect_adapters(project, global_scope=global_install)
         if not adapters:
@@ -854,9 +874,33 @@ def _discover_packages(
 def budget(
     path: Path = typer.Option(Path("."), "--path", "-p", help="Project root or skill directory to profile."),
     builtin: bool = typer.Option(False, "--builtin", help="Profile all built-in SkillForge skills."),
+    mcp: Path | None = typer.Option(None, "--mcp", help="Profile MCP tool schema startup token overhead from mcp.json."),
+    live: bool = typer.Option(False, "--live", help="Introspect live MCP servers for tools/list schemas when using --mcp."),
     json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
 ) -> None:
-    """Measure startup pointer token load vs on-demand body token load across skills."""
+    """Measure startup pointer token load vs on-demand body token load across skills or MCP servers."""
+    if mcp is not None:
+        from .mcp_live import profile_mcp_tokens
+
+        try:
+            mcp_rep = profile_mcp_tokens(mcp, live=live)
+        except (SkillForgeError, OSError) as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(code=1) from exc
+        if json_output:
+            typer.echo(json.dumps(mcp_rep))
+            return
+        status_tag = " [OVER BUDGET]" if mcp_rep["over_budget"] else ""
+        typer.echo(
+            f"MCP Schema Token Budget ({mcp_rep['servers_count']} servers, {mcp_rep['total_tools']} tools): "
+            f"~{mcp_rep['total_schema_tokens']} tokens{status_tag}"
+        )
+        for srv in mcp_rep["servers"]:
+            typer.echo(f"  - {srv['server']:<24} tools: {srv['tools_count']:>3} | schema: ~{srv['tokens']:>5} tok")
+            for bt in srv["bloated_tools"]:
+                typer.echo(f"      [BLOATED] {bt['name']}: ~{bt['tokens']} tok (consider CLI/Skill progressive disclosure)")
+        return
+
     try:
         packages = _discover_packages(path, builtin=builtin)
     except (SkillForgeError, OSError) as exc:
@@ -1153,7 +1197,7 @@ def search_remote(
     tag: str | None = typer.Option(None, "--tag", "-t", help="Filter by tag."),
 ) -> None:
     """Search the remote skills catalog (community and ecosystem repositories)."""
-    from skillforge.remote_index import RemoteIndex
+    from .remote_index import RemoteIndex
 
     idx = RemoteIndex()
     results = idx.search(query, tag=tag)
@@ -1174,7 +1218,7 @@ def index_repo(
     url: str = typer.Option("https://github.com/community/skills", "--url", help="Repository URL."),
 ) -> None:
     """Scan and index all SKILL.md packages in a repository into the local discovery catalog."""
-    from skillforge.remote_index import RemoteIndex
+    from .remote_index import RemoteIndex
 
     idx = RemoteIndex()
     found = idx.index_directory(repo_dir, url)
@@ -1186,181 +1230,10 @@ def index_repo(
 @app.command("lsp")
 def run_lsp() -> None:
     """Run SkillForge Language Server Protocol (LSP) daemon over stdio."""
-    from skillforge.lsp import SkillLanguageServer
+    from .lsp import SkillLanguageServer
 
     server = SkillLanguageServer()
     server.run_stdio()
-
-
-@app.command("keygen")
-def keygen(
-    out: Path | None = typer.Option(None, "--out", "-o", help="Optional output file to save key (for ed25519, writes <out> and <out>.pub)."),
-    algorithm: str = typer.Option("hmac-sha256", "--algorithm", "-a", help="Key algorithm: hmac-sha256 or ed25519."),
-) -> None:
-    """Generate a cryptographic signing key or Ed25519 keypair for skill releases."""
-    from skillforge.signing import SkillSigner, SigningError
-
-    try:
-        if algorithm == "ed25519":
-            priv_pem, pub_pem = SkillSigner.generate_ed25519_keypair()
-            if out:
-                out.write_text(priv_pem, encoding="utf-8")
-                pub_path = out.with_suffix(out.suffix + ".pub") if out.suffix else Path(f"{out}.pub")
-                pub_path.write_text(pub_pem, encoding="utf-8")
-                typer.echo(f"Generated Ed25519 keypair: private={out}, public={pub_path}")
-            else:
-                typer.echo(f"{priv_pem}\n{pub_pem}")
-            return
-
-        if algorithm != "hmac-sha256":
-            typer.echo(f"Error: Unsupported algorithm '{algorithm}'.", err=True)
-            raise typer.Exit(code=1)
-
-        key = SkillSigner.generate_key()
-        if out:
-            out.write_text(key.strip() + "\n", encoding="utf-8")
-            typer.echo(f"Generated secret key saved to {out}")
-        else:
-            typer.echo(f"Secret signing key (keep safe!):\n{key}")
-    except SigningError as exc:
-        typer.echo(f"Keygen failed: {exc}", err=True)
-        raise typer.Exit(code=1) from exc
-
-
-@app.command("sign")
-def sign_artifact(
-    path: Path = typer.Argument(..., help="Path to skill directory or skillforge.lock."),
-    key: str | None = typer.Option(None, "--key", "-k", help="Secret key hex or Ed25519 PEM (or env SKILLFORGE_KEY)."),
-    key_file: Path | None = typer.Option(None, "--key-file", help="File containing secret key or Ed25519 private key PEM."),
-    signer: str = typer.Option("local-maintainer", "--signer", help="Signer identity tag."),
-    algorithm: str = typer.Option("hmac-sha256", "--algorithm", "-a", help="Signing algorithm: hmac-sha256, ed25519, or sigstore-bundle."),
-    sigstore: bool = typer.Option(False, "--sigstore", help="Sign using Sigstore Bundle v0.3 keyless OIDC + Rekor format."),
-    online: bool = typer.Option(False, "--online", help="Use live Sigstore Fulcio CA + Rekor v2 transparency log (requires agent-skillforge[sigstore])."),
-    staging: bool = typer.Option(False, "--staging", help="Use Sigstore staging Fulcio/Rekor endpoints when --online is set."),
-    identity_token: str | None = typer.Option(None, "--identity-token", help="Explicit OIDC identity token for live Sigstore signing."),
-    oidc_issuer: str = typer.Option("https://token.actions.githubusercontent.com", "--oidc-issuer", help="OIDC issuer claim for Sigstore bundles."),
-    oidc_identity: str | None = typer.Option(None, "--oidc-identity", help="OIDC identity subject claim for Sigstore bundles."),
-) -> None:
-    """Sign a skill package or lockfile with tamper-evident cryptographic attestation."""
-    import os
-    from skillforge.signing import SkillSigner, SigningError
-
-    effective_alg = "sigstore-bundle" if sigstore else algorithm
-    secret = key or (
-        key_file.read_text(encoding="utf-8").strip()
-        if key_file and key_file.is_file()
-        else os.environ.get("SKILLFORGE_KEY")
-    )
-
-    if effective_alg == "sigstore-bundle":
-        skill_dir = path if path.is_dir() else path.parent
-        try:
-            if online:
-                bundle = SkillSigner.sign_sigstore_online(
-                    skill_dir,
-                    identity_token=identity_token,
-                    staging=staging,
-                )
-                mode_label = "sigstore-online"
-            else:
-                bundle, _ = SkillSigner.sign_sigstore_bundle(
-                    skill_dir,
-                    oidc_issuer=oidc_issuer,
-                    oidc_identity=oidc_identity or signer,
-                    private_key_pem=secret,
-                )
-                mode_label = "sigstore-bundle"
-            bundle_path = skill_dir / "SKILL.sigstore.json"
-            bundle_path.write_text(json.dumps(bundle, indent=2) + "\n", encoding="utf-8")
-            typer.echo(f"Signed skill package ({mode_label}): {bundle_path}")
-        except SigningError as exc:
-            typer.echo(f"Signing failed: {exc}", err=True)
-            raise typer.Exit(code=1) from exc
-        return
-
-    if not secret:
-        typer.echo("Error: A signing key must be provided via --key, --key-file, or SKILLFORGE_KEY env var.", err=True)
-        raise typer.Exit(code=1)
-
-    try:
-        if path.is_file() and path.name.endswith(".lock"):
-            sig_file = SkillSigner.sign_lockfile(path, secret, signer_id=signer, algorithm=effective_alg)
-            typer.echo(f"Signed lockfile ({effective_alg}): {sig_file}")
-        elif path.is_dir() or path.name == "SKILL.md":
-            skill_dir = path if path.is_dir() else path.parent
-            payload = SkillSigner.sign_skill(skill_dir, secret, signer_id=signer, algorithm=effective_alg)
-            sig_file = SkillSigner.write_signature(skill_dir, payload)
-            typer.echo(f"Signed skill package ({len(payload['manifest'])} files, {effective_alg}): {sig_file}")
-        else:
-            typer.echo(f"Error: Path {path} is neither a skill directory nor a lockfile.", err=True)
-            raise typer.Exit(code=1)
-    except SigningError as exc:
-        typer.echo(f"Signing failed: {exc}", err=True)
-        raise typer.Exit(code=1) from exc
-
-
-@app.command("verify-signature")
-def verify_sig(
-    path: Path = typer.Argument(..., help="Path to skill directory or skillforge.lock to verify."),
-    key: str | None = typer.Option(None, "--key", "-k", help="Optional secret key to verify HMAC."),
-    key_file: Path | None = typer.Option(None, "--key-file", help="File containing secret key."),
-    sigstore_bundle: Path | None = typer.Option(None, "--sigstore-bundle", help="Verify a Sigstore Bundle v0.3 JSON file."),
-    online: bool = typer.Option(False, "--online", help="Verify Sigstore bundle online against Fulcio trust root & Rekor v2."),
-    staging: bool = typer.Option(False, "--staging", help="Use Sigstore staging trust root when --online is set."),
-    oidc_issuer: str | None = typer.Option(None, "--oidc-issuer", help="Expected OIDC issuer for Sigstore verification."),
-    oidc_identity: str | None = typer.Option(None, "--oidc-identity", help="Expected OIDC identity subject for Sigstore verification."),
-) -> None:
-    """Verify signature manifest integrity and cryptographic authenticity."""
-    import os
-    from skillforge.signing import SkillSigner, SigningError
-
-    secret = key or (
-        key_file.read_text(encoding="utf-8").strip()
-        if key_file and key_file.is_file()
-        else os.environ.get("SKILLFORGE_KEY")
-    )
-
-    if sigstore_bundle is not None:
-        skill_dir = path if path.is_dir() else path.parent
-        if online:
-            if not oidc_issuer or not oidc_identity:
-                typer.echo("Error: --online Sigstore verification requires both --oidc-issuer and --oidc-identity.", err=True)
-                raise typer.Exit(code=1)
-            try:
-                res = SkillSigner.verify_sigstore_online(
-                    skill_dir,
-                    sigstore_bundle,
-                    expected_issuer=oidc_issuer,
-                    expected_identity=oidc_identity,
-                    staging=staging,
-                )
-            except SigningError as exc:
-                typer.echo(f"Verification failed: {exc}", err=True)
-                raise typer.Exit(code=1) from exc
-        else:
-            res = SkillSigner.verify_sigstore_bundle(
-                skill_dir,
-                sigstore_bundle,
-                expected_issuer=oidc_issuer,
-                expected_identity=oidc_identity,
-                public_key_pem=secret,
-            )
-    elif path.is_file() and path.name.endswith(".lock"):
-        res = SkillSigner.verify_lockfile(path, key=secret)
-    elif path.is_dir() or path.name == "SKILL.md":
-        skill_dir = path if path.is_dir() else path.parent
-        res = SkillSigner.verify_skill(skill_dir, key=secret)
-    else:
-        typer.echo(f"Error: Path {path} is neither a skill directory nor a lockfile.", err=True)
-        raise typer.Exit(code=1)
-
-    if res.valid:
-        typer.echo(f"Verification PASSED: {res.summary}")
-    else:
-        typer.echo(f"Verification FAILED: {res.summary}", err=True)
-        for issue in res.issues:
-            typer.echo(f"  [TAMPER DETECTED] {issue}", err=True)
-        raise typer.Exit(code=1)
 
 
 @app.command("tui")
@@ -1370,87 +1243,9 @@ def tui_command(
     watch: bool = typer.Option(False, "--watch", "-w", help="Enable continuous live refresh."),
 ) -> None:
     """Launch interactive terminal dashboard showing token budgets, security posture, and skills."""
-    from skillforge.tui import run_tui
+    from .tui import run_tui
 
     run_tui(project, watch=watch)
-
-
-@app.command("firewall-mcp")
-def firewall_mcp(
-    check: Path | None = typer.Option(None, "--check", "-c", help="Inspect a JSONL file of MCP JSON-RPC traffic."),
-    wrap_config: Path | None = typer.Option(None, "--wrap-config", "-w", help="Wrap mcpServers in an mcp.json file with skillforge firewall-mcp."),
-    http_upstream: str | None = typer.Option(None, "--http-upstream", help="Upstream MCP Streamable-HTTP URL to reverse-proxy through the firewall."),
-    host: str = typer.Option("127.0.0.1", "--host", help="Bind host for HTTP proxy mode."),
-    port: int = typer.Option(8787, "--port", help="Bind port for HTTP proxy mode."),
-    audit_log: Path | None = typer.Option(None, "--audit-log", "-l", help="Path to write JSONL forensic audit log."),
-    allow_tool: list[str] | None = typer.Option(None, "--allow-tool", "-a", help="Restrict allowed MCP tool names."),
-    rate_limit: int | None = typer.Option(None, "--rate-limit", help="Max allowed calls per minute per tool (FW-010)."),
-    expected_audience: str | None = typer.Option(None, "--expected-audience", help="Require HTTP Bearer JWT aud claim matching this MCP server audience (FW-010)."),
-    no_redact: bool = typer.Option(False, "--no-redact", help="Disable automatic secret redaction on responses."),
-    json_output: bool = typer.Option(False, "--json", help="Emit audit summary as JSON."),
-    command: list[str] | None = typer.Argument(None, help="Upstream MCP server command and arguments to proxy."),
-) -> None:
-    """Run inline zero-trust MCP JSON-RPC security firewall (stdio or Streamable-HTTP) or inspect a JSONL traffic capture."""
-    from skillforge.mcp_firewall import MCPFirewall, wrap_mcp_config
-
-    allowed_set = set(allow_tool) if allow_tool else None
-    fw_kwargs: dict[str, Any] = {
-        "allowed_tools": allowed_set,
-        "audit_log_path": audit_log,
-        "redact_secrets": not no_redact,
-    }
-    if rate_limit is not None:
-        fw_kwargs["rate_limit_per_min"] = rate_limit
-    if expected_audience is not None:
-        fw_kwargs["expected_audience"] = expected_audience
-    fw = MCPFirewall(**fw_kwargs)
-
-    try:
-        if http_upstream is not None:
-            typer.echo(f"Starting SkillForge MCP Streamable-HTTP Firewall on http://{host}:{port} -> {http_upstream}")
-            rc = fw.run_http_proxy(http_upstream, host=host, port=port)
-            raise typer.Exit(code=rc)
-
-        if wrap_config is not None:
-            res = wrap_mcp_config(wrap_config)
-            if json_output:
-                typer.echo(json.dumps(res, indent=2))
-            else:
-                typer.echo(f"Wrapped {res['wrapped_servers']} MCP server(s) in {res['config']}")
-            return
-
-        if check is not None:
-            if not check.is_file():
-                typer.echo(f"Error: JSONL file not found: {check}", err=True)
-                raise typer.Exit(code=1)
-            lines = check.read_text(encoding="utf-8").splitlines()
-            summary = fw.audit_stream(lines)
-            if json_output:
-                typer.echo(json.dumps(summary.to_dict(), indent=2))
-            else:
-                status_str = "PASSED" if summary.passed else "BLOCKED"
-                typer.echo(
-                    f"MCP Firewall Inspection: {status_str} "
-                    f"(Total: {summary.total_messages}, Allowed: {summary.allowed_count}, "
-                    f"Redacted: {summary.redacted_count}, Blocked: {summary.blocked_count})"
-                )
-                for dec in summary.decisions:
-                    if dec.violations:
-                        for v in dec.violations:
-                            typer.echo(f"  [{dec.action}] {v.rule_id} ({v.severity}) at {v.field_path}: {v.message}")
-            if not summary.passed:
-                raise typer.Exit(code=1)
-            return
-
-        if not command:
-            typer.echo("Error: Provide --check <jsonl_file>, --http-upstream <url>, or an upstream MCP command to proxy.", err=True)
-            raise typer.Exit(code=1)
-
-        rc = fw.run_stdio_proxy(command)
-        raise typer.Exit(code=rc)
-    except SkillForgeError as exc:
-        typer.echo(str(exc), err=True)
-        raise typer.Exit(code=1) from exc
 
 
 @app.command("bench")
@@ -1460,8 +1255,8 @@ def bench_command(
     output: Path | None = typer.Option(None, "--output", "-o", help="Save JSON benchmark scorecard to file."),
     json_output: bool = typer.Option(False, "--json", help="Emit benchmark report as JSON."),
 ) -> None:
-    """Run multi-model semantic trigger benchmark matrix (Precision, Recall, F1, FPR)."""
-    from skillforge.benchmark import run_benchmark
+    """Run offline lexical and bigram trigger benchmark heuristics (Precision, Recall, F1, FPR)."""
+    from .benchmark import run_benchmark
 
     try:
         packages = _discover_packages(path=path)
@@ -1513,7 +1308,7 @@ def refactor_progressive_command(
     json_output: bool = typer.Option(False, "--json", help="Emit refactoring report as JSON."),
 ) -> None:
     """Slice a monolithic SKILL.md into progressive disclosure references with semantic preservation."""
-    from skillforge.optimizer import refactor_progressive_skill
+    from .optimizer import refactor_progressive_skill
 
     try:
         pkg_dir = path.parent if path.is_file() else path
@@ -1551,7 +1346,7 @@ def run_sandboxed_command(
     args: list[str] | None = typer.Argument(None, help="Arguments passed to the script."),
 ) -> None:
     """Execute a bundled script inside an isolated zero-trust capability jail."""
-    from skillforge.sandbox_runner import run_in_sandbox
+    from .sandbox_runner import run_in_sandbox
 
     try:
         if backend != "auto":
@@ -1587,7 +1382,7 @@ def sbom_command(
     json_output: bool = typer.Option(False, "--json", help="Emit full SBOM JSON to stdout."),
 ) -> None:
     """Generate a CycloneDX v1.6 AIBOM or SPDX v2.3 Software Bill of Materials for agent skills and MCP servers."""
-    from skillforge.sbom import generate_sbom
+    from .sbom import generate_sbom
 
     try:
         packages = _discover_packages(path=path, builtin=include_builtin)
@@ -1611,58 +1406,6 @@ def sbom_command(
         raise typer.Exit(code=1) from exc
 
 
-@app.command("provenance")
-def provenance_command(
-    path: Path = typer.Argument(..., help="Path to skill directory or SKILL.md file."),
-    output: Path | None = typer.Option(None, "--output", "-o", help="Output path (defaults to <skill>/provenance.intoto.jsonl)."),
-    key: str | None = typer.Option(None, "--key", "-k", envvar="SKILLFORGE_SIGNING_KEY", help="Optional HMAC key or Ed25519 private key PEM."),
-    key_file: Path | None = typer.Option(None, "--key-file", help="Optional file containing signing key or Ed25519 private key PEM."),
-    algorithm: str = typer.Option("hmac-sha256", "--algorithm", "-a", help="Signing algorithm: hmac-sha256, ed25519, or sigstore-bundle."),
-    sigstore: bool = typer.Option(False, "--sigstore", help="Generate SLSA v1.0 provenance as a Sigstore Bundle v0.3 OIDC attestation."),
-    signer_id: str = typer.Option("skillforge-attestor", "--signer", "-s", help="Attestor / signer identifier."),
-    json_output: bool = typer.Option(False, "--json", help="Emit provenance envelope JSON to stdout."),
-) -> None:
-    """Generate an in-toto v1 Statement with SLSA v1.0 Provenance attestation for a skill package."""
-    from skillforge.provenance import generate_provenance, write_provenance
-
-    effective_alg = "sigstore-bundle" if sigstore else algorithm
-    resolved_key = key or (key_file.read_text(encoding="utf-8").strip() if key_file and key_file.is_file() else None)
-    try:
-        envelope = generate_provenance(path, signing_key=resolved_key, signer_id=signer_id, algorithm=effective_alg)
-        written = write_provenance(path, envelope, output_path=output)
-        if json_output:
-            typer.echo(json.dumps(envelope, indent=2))
-        else:
-            stmt = envelope["statement"]
-            subj_count = len(stmt.get("subject", []))
-            signed_state = f"signed/{effective_alg}" if envelope.get("signatures") else "unsigned"
-            typer.echo(f"Generated SLSA v1.0 provenance ({signed_state}, {subj_count} subjects) -> {written}")
-    except (SkillForgeError, OSError) as exc:
-        typer.echo(str(exc), err=True)
-        raise typer.Exit(code=1) from exc
-
-
-@app.command("verify-provenance")
-def verify_provenance_command(
-    path: Path = typer.Argument(..., help="Path to skill directory or SKILL.md file."),
-    provenance_file: Path | None = typer.Option(None, "--provenance", "-p", help="Custom provenance file path."),
-    key: str | None = typer.Option(None, "--key", "-k", envvar="SKILLFORGE_SIGNING_KEY", help="HMAC key or Ed25519 public key PEM."),
-    key_file: Path | None = typer.Option(None, "--key-file", help="Optional file containing HMAC key or Ed25519 public key PEM."),
-    json_output: bool = typer.Option(False, "--json", help="Emit verification result as JSON."),
-) -> None:
-    """Verify SLSA v1.0 provenance subject digests and optional cryptographic signature against skill files on disk."""
-    from skillforge.provenance import verify_provenance
-
-    resolved_key = key or (key_file.read_text(encoding="utf-8").strip() if key_file and key_file.is_file() else None)
-    res = verify_provenance(path, provenance_path=provenance_file, signing_key=resolved_key)
-    if json_output:
-        typer.echo(json.dumps(res.to_dict(), indent=2))
-    else:
-        typer.echo(res.render_text())
-    if not res.valid:
-        raise typer.Exit(code=1)
-
-
 @app.command("graph")
 def graph_command(
     path: Path = typer.Argument(Path("."), help="Project root or skills directory to analyze."),
@@ -1671,7 +1414,7 @@ def graph_command(
     json_output: bool = typer.Option(False, "--json", help="Emit dependency graph analysis as JSON."),
 ) -> None:
     """Analyze skill dependency graph, compute topological load order, and detect cycles or privilege escalation."""
-    from skillforge.dependency_graph import analyze_dependency_graph
+    from .dependency_graph import analyze_dependency_graph
 
     try:
         packages = _discover_packages(path=path, builtin=include_builtin)
@@ -1680,36 +1423,6 @@ def graph_command(
             typer.echo(json.dumps(report.to_dict(), indent=2))
         elif mermaid:
             typer.echo(report.to_mermaid())
-        else:
-            typer.echo(report.render_text())
-        if not report.passed:
-            raise typer.Exit(code=1)
-    except SkillForgeError as exc:
-        typer.echo(str(exc), err=True)
-        raise typer.Exit(code=1) from exc
-
-
-@app.command("sync-rules")
-def sync_rules_command(
-    project: Path = typer.Argument(Path("."), help="Target project root containing AGENTS.md."),
-    source: str = typer.Option("AGENTS.md", "--source", "-s", help="Source of truth instruction file name."),
-    targets: str = typer.Option("cursor,claude,cursorrules", "--targets", "-t", help="Comma-separated targets: cursor,claude,cursorrules,windsurf,cline."),
-    check: bool = typer.Option(False, "--check", help="Check for rule drift and directive conflicts without modifying files."),
-    json_output: bool = typer.Option(False, "--json", help="Emit synchronization report as JSON."),
-) -> None:
-    """Synchronize AGENTS.md into .cursor/rules/00-core.mdc, CLAUDE.md, and editor rule files, or check for drift."""
-    from skillforge.rule_sync import sync_context_rules
-
-    target_list = [t.strip().lower() for t in targets.split(",") if t.strip()]
-    try:
-        report = sync_context_rules(
-            project_root=project,
-            source_file=source,
-            targets=target_list,
-            check_only=check,
-        )
-        if json_output:
-            typer.echo(json.dumps(report.to_dict(), indent=2))
         else:
             typer.echo(report.render_text())
         if not report.passed:
@@ -2208,42 +1921,14 @@ def audit_a2a_command(
         raise typer.Exit(code=1)
 
 
-@app.command("mcp-manifest")
-def mcp_manifest_command(
-    path: Path = typer.Argument(..., help="Path to skill directory or SKILL.md."),
-    verify: Path | None = typer.Option(None, "--verify", help="Verify local skill files against an existing SEP-2640 manifest JSON."),
-    output: Path | None = typer.Option(None, "--output", "-o", help="Write generated SEP-2640 manifest JSON to path."),
-) -> None:
-    """Generate or verify a SEP-2640 (io.modelcontextprotocol/skills) SHA-256 skill manifest."""
-    from .mcp_skills_ext import build_skill_entry, package_file_bytes, verify_skill_manifest
-
-    try:
-        pkg = SkillPackage.load(path)
-        if verify is not None:
-            entry = json.loads(verify.read_text(encoding="utf-8"))
-            raw_map = {
-                f"skill://{pkg.skill.name}/{rel}": raw
-                for rel, raw in package_file_bytes(pkg).items()
-            }
-            res = verify_skill_manifest(entry, raw_map)
-            typer.echo(json.dumps(res.to_dict(), indent=2))
-            if not res.valid:
-                raise typer.Exit(code=1)
-            return
-
-        entry = build_skill_entry(pkg)
-        rendered = json.dumps(entry, indent=2) + "\n"
-        if output is not None:
-            output.parent.mkdir(parents=True, exist_ok=True)
-            output.write_text(rendered, encoding="utf-8")
-            typer.echo(f"Wrote SEP-2640 skill manifest -> {output}")
-        else:
-            typer.echo(rendered.rstrip())
-    except (SkillForgeError, OSError, json.JSONDecodeError) as exc:
-        typer.echo(str(exc), err=True)
-        raise typer.Exit(code=1) from exc
-
-
+app.command("keygen")(keygen_command)
+app.command("sign")(sign_artifact_command)
+app.command("verify-signature")(verify_sig_command)
+app.command("firewall-mcp")(firewall_mcp_command)
+app.command("provenance")(provenance_command)
+app.command("verify-provenance")(verify_provenance_command)
+app.command("sync-rules")(sync_rules_command)
+app.command("mcp-manifest")(mcp_manifest_command)
 app.command("org-registry")(org_registry_command)
 
 

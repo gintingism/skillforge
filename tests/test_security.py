@@ -1,4 +1,3 @@
-import pytest
 from pathlib import Path
 
 from skillforge.security import SkillAuditor, Severity, audit_mcp_config, audit_path

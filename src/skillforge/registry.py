@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import os
 import re
-import shutil
 import subprocess
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Iterable
 from urllib.parse import urlparse
 
-from .errors import RegistryError
+from .errors import RegistryError, SkillForgeError
 from .skill import Skill, SkillPackage
 
 
@@ -64,7 +62,7 @@ class LocalRegistry(Registry):
         """Load a complete skill package from the local registry."""
         try:
             Skill.validate_name(name)
-        except Exception as exc:
+        except SkillForgeError as exc:
             raise RegistryError(str(exc)) from exc
         skill_dir = self.root / name
         source = skill_dir / "SKILL.md"
@@ -72,7 +70,7 @@ class LocalRegistry(Registry):
             raise RegistryError(f"Skill not found: {name}")
         try:
             return SkillPackage.load(skill_dir)
-        except Exception as exc:
+        except (SkillForgeError, OSError) as exc:
             raise RegistryError(f"Invalid registry skill {source}: {exc}") from exc
 
     def search(self, query: str) -> list[Skill]:
@@ -84,7 +82,7 @@ class LocalRegistry(Registry):
         for path in sorted(self.root.glob("*/SKILL.md")):
             try:
                 skill = Skill.load(path)
-            except Exception as exc:
+            except (SkillForgeError, OSError) as exc:
                 raise RegistryError(f"Invalid registry skill {path}: {exc}") from exc
             if needle in skill.name.casefold() or needle in skill.description.casefold():
                 skills.append(skill)
@@ -115,7 +113,7 @@ class BuiltinRegistry(Registry):
         """Load a named built-in skill package."""
         try:
             Skill.validate_name(name)
-        except Exception as exc:
+        except SkillForgeError as exc:
             raise RegistryError(str(exc)) from exc
         skill_dir = self.root.joinpath(name)
         path = skill_dir / "SKILL.md"
@@ -123,7 +121,7 @@ class BuiltinRegistry(Registry):
             raise RegistryError(f"Built-in skill not found: {name}")
         try:
             return SkillPackage.load(skill_dir)
-        except Exception as exc:
+        except (SkillForgeError, OSError) as exc:
             raise RegistryError(f"Invalid built-in skill {path}: {exc}") from exc
 
     def search(self, query: str) -> list[Skill]:
@@ -282,7 +280,7 @@ class GitRemoteRegistry(Registry):
                     capture_output=True,
                     text=True,
                 )
-            except Exception:
+            except (subprocess.CalledProcessError, OSError):
                 pass
         else:
             try:
@@ -292,7 +290,7 @@ class GitRemoteRegistry(Registry):
                     capture_output=True,
                     text=True,
                 )
-            except Exception as exc:
+            except (subprocess.CalledProcessError, OSError) as exc:
                 raise RegistryError(f"Failed to clone remote repository {repo_url}: {exc}") from exc
 
         if ref:
@@ -305,7 +303,7 @@ class GitRemoteRegistry(Registry):
                     capture_output=True,
                     text=True,
                 )
-            except Exception as exc:
+            except (subprocess.CalledProcessError, OSError) as exc:
                 raise RegistryError(f"Failed to checkout ref {ref!r} in {repo_url}: {exc}") from exc
 
         commit_sha = ""
@@ -318,7 +316,7 @@ class GitRemoteRegistry(Registry):
                 text=True,
             )
             commit_sha = head_res.stdout.strip()
-        except Exception:
+        except (subprocess.CalledProcessError, OSError):
             pass
 
         return target, commit_sha
@@ -397,6 +395,6 @@ class GitRemoteRegistry(Registry):
                 skill = Skill.load(path)
                 if query.casefold() in skill.name.casefold() or query.casefold() in skill.description.casefold():
                     skills.append(skill)
-            except Exception:
+            except (SkillForgeError, OSError):
                 pass
         return skills

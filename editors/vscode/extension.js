@@ -30,6 +30,11 @@ function activate(context) {
       { scheme: "file", language: "markdown", pattern: "**/.codex/skills/**/*.md" },
       { scheme: "file", language: "markdown", pattern: "**/.roo/skills/**/*.md" },
       { scheme: "file", language: "markdown", pattern: "**/.cline/skills/**/*.md" },
+      { scheme: "file", language: "markdown", pattern: "**/AGENTS.md" },
+      { scheme: "file", language: "markdown", pattern: "**/CLAUDE.md" },
+      { scheme: "file", language: "markdown", pattern: "**/GEMINI.md" },
+      { scheme: "file", language: "plaintext", pattern: "**/llms.txt" },
+      { scheme: "file", language: "plaintext", pattern: "**/llms-full.txt" },
     ],
   };
 

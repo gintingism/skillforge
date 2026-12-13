@@ -18,7 +18,8 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .errors import SecurityAuditError
-from .security import AuditFinding, AuditReport, Severity
+from .security import AuditFinding, AuditReport, Severity, _extract_mcp_servers
+from .skill import estimate_tokens
 
 _UNSAFE_CSP_RE = re.compile(
     r"(?i)(?:unsafe-inline|unsafe-eval|connect-src\s+[^;]*\*|script-src\s+[^;]*\*|frame-ancestors\s+[^;]*\*)"
@@ -603,3 +604,81 @@ def audit_mcp_extensions_config(
                         )
 
     return findings
+
+
+def profile_mcp_tokens(
+    config_path: Path,
+    *,
+    live: bool = False,
+    threshold: int = 8000,
+    bloated_tool_tokens: int = 400,
+) -> dict[str, Any]:
+    """Measure always-loaded MCP tool schema startup token overhead from mcp.json."""
+    if not config_path.is_file():
+        raise SecurityAuditError(f"MCP configuration file not found: {config_path}")
+    try:
+        data = json.loads(config_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise SecurityAuditError(f"Failed to parse MCP configuration JSON: {exc}") from exc
+
+    servers = _extract_mcp_servers(data)
+    server_items: list[dict[str, Any]] = []
+    total_tokens = 0
+    total_tools = 0
+
+    for s_name, s_cfg in sorted(servers.items()):
+        if not isinstance(s_cfg, dict):
+            continue
+        tools_list = s_cfg.get("tools", []) if isinstance(s_cfg.get("tools"), list) else []
+        if live and not tools_list:
+            cmd = str(s_cfg.get("command", "")).strip()
+            args = [str(a) for a in s_cfg.get("args", [])] if isinstance(s_cfg.get("args"), list) else []
+            env_map = {str(k): str(v) for k, v in s_cfg.get("env", {}).items()} if isinstance(s_cfg.get("env"), dict) else None
+            url = str(s_cfg.get("url", s_cfg.get("endpoint", ""))).strip()
+            if cmd:
+                tools_list = probe_stdio_mcp_server(s_name, cmd, args=args, env=env_map).tools
+            elif url:
+                headers_map = {str(k): str(v) for k, v in s_cfg.get("headers", {}).items()} if isinstance(s_cfg.get("headers"), dict) else None
+                tools_list = probe_http_mcp_server(s_name, url, headers=headers_map).tools
+
+        s_tokens = 0
+        bloated_tools: list[dict[str, Any]] = []
+        valid_tools = 0
+        for t in tools_list:
+            if not isinstance(t, dict):
+                continue
+            valid_tools += 1
+            t_name = str(t.get("name", "unnamed"))
+            t_blob = json.dumps(
+                {
+                    "name": t_name,
+                    "description": str(t.get("description", "")),
+                    "inputSchema": t.get("inputSchema", {}),
+                },
+                separators=(",", ":"),
+            )
+            t_tok = estimate_tokens(t_blob)
+            s_tokens += t_tok
+            if t_tok >= bloated_tool_tokens:
+                bloated_tools.append({"name": t_name, "tokens": t_tok})
+
+        total_tokens += s_tokens
+        total_tools += valid_tools
+        server_items.append(
+            {
+                "server": s_name,
+                "tools_count": valid_tools,
+                "tokens": s_tokens,
+                "bloated_tools": bloated_tools,
+            }
+        )
+
+    return {
+        "config": str(config_path),
+        "servers_count": len(server_items),
+        "total_tools": total_tools,
+        "total_schema_tokens": total_tokens,
+        "threshold": threshold,
+        "over_budget": total_tokens > threshold,
+        "servers": server_items,
+    }

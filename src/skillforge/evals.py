@@ -189,7 +189,7 @@ def init_evals(package_dir: Path) -> Path:
             "should_trigger": True,
         },
         {
-            "id": f"trigger_positive_task",
+            "id": "trigger_positive_task",
             "prompt": f"I need to execute a task: {desc[:60]}",
             "should_trigger": True,
         },

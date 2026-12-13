@@ -12,9 +12,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from skillforge.errors import SkillForgeError
-from skillforge.security import SkillAuditor
-from skillforge.skill import SkillPackage
+from .errors import SkillForgeError
+from .security import SkillAuditor
+from .skill import SkillPackage
 
 
 class RemoteIndexError(SkillForgeError):

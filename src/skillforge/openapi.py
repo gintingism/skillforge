@@ -147,7 +147,7 @@ def import_openapi(
     ref_lines = [
         f"# {title} API Endpoints Reference",
         "",
-        f"Full endpoint definitions generated from OpenAPI specification.",
+        "Full endpoint definitions generated from OpenAPI specification.",
         "",
     ]
 

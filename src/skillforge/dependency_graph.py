@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from skillforge.security import Severity
-from skillforge.skill import SkillPackage
+from .security import Severity
+from .skill import SkillPackage
 
 _HIGH_RISK_TOOLS = {"bash", "shell", "terminal", "write", "edit", "delete", "exec", "ssh", "curl"}
 

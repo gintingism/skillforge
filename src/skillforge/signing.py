@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from skillforge.errors import SkillForgeError
+from .errors import SkillForgeError
 
 SIGNATURE_FILENAME = "SKILL.sig"
 LOCK_SIGNATURE_FILENAME = "skillforge.lock.sig"
