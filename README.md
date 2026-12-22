@@ -141,7 +141,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: gintingism/skillforge@v0.11.0
+      - uses: gintingism/skillforge@v0.12.0
         with:
           path: '.'
           policy: '.skillforge-policy.yaml'

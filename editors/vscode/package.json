@@ -2,7 +2,7 @@
   "name": "skillforge-vscode",
   "displayName": "SkillForge: Agent Skills Security & Token Profiler",
   "description": "Real-time SKILL.md security diagnostics, token budget CodeLens, and one-click AAIF 6-field normalize quick fixes powered by skillforge lsp.",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "publisher": "gintingism",
   "license": "MIT",
   "icon": "icon.png",

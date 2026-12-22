@@ -6,9 +6,9 @@ This document tracks the current development status, delivered milestones, and f
 
 ## Current Project Status
 
-- **Latest Stable Version:** `v0.11.0`
+- **Latest Stable Version:** `v0.12.0`
 - **PyPI Package:** [`agent-skillforge`](https://pypi.org/project/agent-skillforge/)
-- **Release Status:** Production Ready (CI tested across Python 3.11, 3.12, and 3.13 on Linux plus Windows/macOS smoke tests, `mypy --strict` clean across `src/skillforge`).
+- **Release Status:** CI passing on Python 3.11, 3.12, and 3.13 (Linux) with Windows and macOS smoke tests, Ruff lint (`E4`, `E7`, `E9`, `F`, `B`, `BLE001`), and `mypy --strict` across `src/skillforge`.
 - **Standards Conformance:** Agentic AI Foundation `agentskills.io` (strict 6-field), Agent Plugins 1.0, Model Context Protocol (`2026-07-28` + SEP-2640 `io.modelcontextprotocol/skills` + SEP-2549 `ETag` + SEP-2663/3570 Tasks + SEP-3415 Events + `io.modelcontextprotocol/files` + MCP Apps + Server Cards), Agent2Agent (`A2A` v1.0 JWS), OWASP Agentic Top 10 (`2026` `ASI01`–`ASI10`), OASIS SARIF v2.1.0, CycloneDX v1.6 AIBOM, SPDX v2.3, SLSA v1.0 Provenance (`in-toto` v1, HMAC-SHA256, Ed25519 & Sigstore Fulcio/Rekor online + offline Bundle v0.3), and HOL Guard Supply-Chain Audit.
 
 ---
@@ -25,14 +25,20 @@ timeline
     v0.8.0 : Ed25519 signing & SLSA provenance, bwrap OS jail, OpenCode/Roo/Codex/Gemini adapters
     v0.9.0 : MCP rug-pull lockfile (MCP-008..010), OWASP ASI01-10 mapping, strict-spec, PreToolUse hooks
     v0.10.0 : Anti-bypass SEC-018..021, SEP-2640 MCP skills, AAIF normalize, HTTP firewall, Plugins/A2A/Sigstore
-    v0.11.0 (Current) : MCP Tasks/Events/Files (MCP-012..014, FW-007..009), live Sigstore, org-registry, LSP CodeLens/CodeAction + VS Code ext, Docker/OpenSandbox, SEP-2549 ETag
+    v0.11.0 : MCP Tasks/Events/Files (MCP-012..014, FW-007..009), live Sigstore, org-registry, LSP CodeLens/CodeAction + VS Code ext, Docker/OpenSandbox, SEP-2549 ETag
+    v0.12.0 (Current) : SEC-022/023, SHADOW-001/002, CTX-005, FW-010/011, hash-chained logs, MCP 2026-07-28 server/discover & RFC 9207/9728, stricter verification defaults
 ```
 
 ---
 
 ## Delivered Milestones
 
-### v0.11.0 (Current Release: MCP Extensions, Live Sigstore, Federated Org Registry & IDE Tooling)
+### v0.12.0 (Current Release)
+- [x] **2026 Supply-Chain Hardening:** Shadow skill and MCP discovery (`scan-all --org-registry`, `SHADOW-001`, `SHADOW-002`), remote instruction indirection (`SEC-022`), slopsquatting and index hijack checks (`SEC-023`), `llms.txt` auditing (`CTX-005`), and dynamic ``!`cmd` `` checks in `skillforge audit`.
+- [x] **MCP `2026-07-28` Alignment & Firewall Hardening:** Stateless `server/discover` probing with filtered env, RFC 9207/9728 OAuth checks, deprecated session/method flags, `FW-010` strict JWT verification (`EdDSA`, `exp`, `nbf`, required public key with `expected_audience`), `FW-011` cross-call exfiltration blocking, and SHA-256 hash-chained logs (`--verify-log`).
+- [x] **Verification & Tooling Cleanup:** External public key requirement for offline bundles and `verify_skill`/`verify_lockfile`, XML escaping in `semantic_judge.py`, HTTPS enforcement in `RemoteIndex`, `budget --mcp`, `add --dry-run`, split CLI/MCP modules, deduplicated adapters, and Ruff `B`/`BLE001` in CI.
+
+### v0.11.0 (MCP Extensions, Live Sigstore, Federated Org Registry & IDE Tooling)
 - [x] **MCP Tasks, Events & File Uploads (`MCP-012`–`MCP-014`, `FW-007`–`FW-009`):** Static config/Server Card audits and runtime firewall rules covering SEP-2663/3570 Tasks (`Mcp-Name` task-ID routing, `statusMessage` injection, `inputRequests` credential phishing), SEP-3415 Event subscriptions, and `x-mcp-file` upload SSRF/credential forwarding.
 - [x] **Live Sigstore Fulcio CA & Rekor v2 Transparency Integration:** Optional online keyless signing and verification (`sign --sigstore --online [--staging]`, `verify-signature --sigstore-bundle --online`) via `agent-skillforge[sigstore]` (`sigstore>=4.5.0`) alongside offline bundle verification.
 - [x] **Federated Trust & Curated Organization Subregistry (`skillforge org-registry`):** Declarative `registry-policy.yaml` allowlists, verified reverse-domain namespaces, duplicate-upstream detection, quarantine/approve/revoke SHA-256 pinning, and SEP-2127 Server Card drift checks.

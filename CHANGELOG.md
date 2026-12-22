@@ -1,12 +1,37 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 - 2026-12-22
 
-- Aligned live MCP probing (`mcp_live.py`) and static config auditing (`mcp_audit.py`) with MCP `2026-07-28`: `probe_stdio_mcp_server` sends stateless `server/discover` with `_meta` capabilities (keeping `initialize` fallback for older servers) and strips sensitive host environment variables; `audit-mcp` checks OAuth RFC 9207 issuer validation (`validate_issuer`), RFC 9728 HTTPS metadata URLs, deprecated `Mcp-Session-Id` headers, and removed core methods (`resources/subscribe`, `resources/unsubscribe`, `logging/setLevel`, `ping`).
-- Added cross-call exfiltration chain blocking (`FW-011`) and SHA-256 hash-chained audit logs (`firewall-mcp --verify-log`) to `MCPFirewall`.
-- Hardened `FW-010` JWT verification (strict `EdDSA` algorithm matching, required numeric `exp` claim, `nbf` check, and requiring `jwt_public_key_pem` whenever `expected_audience` is set), HTTP proxy SSE/non-JSON inspection (stripping `Accept-Encoding`), fail-closed stdio proxy error handling, and shared secret/injection patterns from `security.py`.
-- Scanned Claude Code dynamic shell expressions (``!`cmd` ``) during standard `skillforge audit` (`SEC-003`/`SEC-012`), fixed `CTX-005` zero-width unicode bypass in `context_linter.py`, escaped XML delimiters in `semantic_judge.py`, fixed upstream prefix spoofing and `revoked -> approved` quarantine checks in `org_registry.py`, and enforced external public keys by default for offline Sigstore bundles and `verify_skill`/`verify_lockfile`.
-- Fixed `add --dry-run` `allowed-tools` display, prevented `add` from overwriting unreadable `skillforge.lock`, reported `FETCH_FAILED` instead of `UP_TO_DATE` in `lifecycle.py`, fixed `docker`/`opensandbox` runtime resolution ordering in `sandbox_runner.py`, deduplicated six adapters onto `_DirectorySkillAdapter` and shared `discover_skill_packages`, updated `tui.py` to use `__version__` and live checks, enforced HTTPS in `RemoteIndex.sync_from_url`, added `cryptography>=42.0` to `requirements.txt`, and enabled Ruff `B` and `BLE001` lint rules in CI.
+This release tightens default verification checks across signing, JWT handling, and MCP proxying, adds cross-call exfiltration blocking and hash-chained audit logs to the firewall, and finishes several MCP 2026-07-28 alignment gaps.
+
+### Breaking changes
+
+- `SkillSigner.verify_skill()` and `SkillSigner.verify_lockfile()` now fail when called with `key=None`.
+- Offline Sigstore-format bundle verification (`verify_sigstore_bundle`, `verify-signature --sigstore-bundle`, and `verify_provenance`) now rejects embedded public keys unless you pass an external key or opt in with `--allow-embedded-key` / `allow_embedded_key=True`.
+- `MCPFirewall(expected_audience=...)` now requires `jwt_public_key_pem`. Tokens must carry a numeric `exp` claim, satisfy `nbf` when present, and use `alg: "EdDSA"` for Ed25519 keys.
+- `RemoteIndex.sync_from_url()` rejects plaintext `http://` URLs and requires `https://`.
+
+### Security and MCP updates
+
+- Added `SEC-022` (remote instruction indirection), `SEC-023` (slopsquatting and custom package index overrides), `SHADOW-001` and `SHADOW-002` (`scan-all --org-registry`), and `CTX-005` (`llms.txt` and `llms-full.txt` scanning).
+- Added `FW-010` per-tool rate limiting and JWT audience checks, `FW-011` cross-call exfiltration chain blocking (sensitive read followed by external egress within the session window), and SHA-256 hash-chained audit logs verified with `firewall-mcp --verify-log`.
+- Updated the HTTP MCP proxy to strip `Accept-Encoding`, inspect `text/event-stream` responses line by line, and block non-JSON upstream payloads. The stdio proxy now fails closed when inspection raises an exception.
+- Shared hardcoded secret, prompt injection, and private-host checks between `security.py` and `mcp_firewall.py`.
+- Aligned `mcp_live.py` and `mcp_audit.py` with MCP `2026-07-28`. `probe_stdio_mcp_server()` sends `server/discover` with `_meta` capabilities (keeping an `initialize` fallback for older servers) and strips sensitive host environment variables. `audit-mcp` flags disabled RFC 9207 issuer validation (`validate_issuer: false`), non-HTTPS RFC 9728 metadata URLs, deprecated `Mcp-Session-Id` headers, and removed core methods (`resources/subscribe`, `resources/unsubscribe`, `logging/setLevel`, `ping`).
+- Scanned Claude Code dynamic shell expressions (``!`cmd` ``) during normal `skillforge audit` runs for `SEC-012` scope violations and shell injection patterns.
+- Escaped XML delimiters in `semantic_judge.py`, fixed the zero-width unicode skip bug in `context_linter.py`, and tightened `org_registry.py` so prefix matching respects path boundaries, empty upstreams are rejected, and `revoked -> approved` changes trigger quarantine.
+- Added `org-registry quarantine-untrusted` and signed policy sync (`org-registry sign` and `sync` using detached Ed25519 signatures over HTTPS).
+
+### CLI, tooling, and cleanup
+
+- Added `budget --mcp` (with optional `--live` introspection), `add --dry-run` (now displaying `package.skill.allowed_tools`), and LSP context diagnostics for `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `llms.txt`, and `llms-full.txt`.
+- Fixed `add` so it refuses to overwrite an unreadable `skillforge.lock`, cleaned up `.skillforge-staging` in a `finally` block in `install`, wired `tui --static`, and changed `lifecycle.check_lockfile_updates()` to report `FETCH_FAILED` instead of `UP_TO_DATE` when upstream fetches fail.
+- Fixed `run-sandboxed --backend docker|opensandbox` so it no longer requires local `bash` or `node` binaries before checking container backends, and raised a clear `SkillForgeError` when `bash` is missing in local mode.
+- Updated `tui.py` to read `__version__`, audit packages once, and reflect actual `bwrap` and AAIF spec status.
+- Split CLI and MCP auditing code into `cli_mcp.py`, `cli_supply_chain.py`, and `mcp_audit.py`. Consolidated six adapters onto `_DirectorySkillAdapter` and shared `discover_skill_packages()`.
+- Renamed heuristic benchmark profiles in `benchmark.py` (`weighted-bigram`, `lexical-stem`, `strict-overlap`) and marked fallback cases as synthetic.
+- Added `cryptography>=42.0` to `requirements.txt` and added Ruff (`E4`, `E7`, `E9`, `F`, `B`, `BLE001`) to `pyproject.toml` and CI.
+- Replaced `docs/assets/logo.svg` with the geometric anvil mark, removed unused launch media files, and trimmed `README.md`, `docs/cli.md`, and `docs/security.md`.
 
 ## 0.11.0 - 2026-11-26
 
