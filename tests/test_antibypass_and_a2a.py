@@ -474,7 +474,8 @@ def test_sigstore_keyless_bundle_signing_and_provenance(tmp_path: Path) -> None:
     bundle_file = sdir / "SKILL.sigstore.json"
     assert bundle_file.is_file()
 
-    res_ver = runner.invoke(
+    # Default offline verification rejects untrusted embedded public keys
+    res_unverified = runner.invoke(
         app,
         [
             "verify-signature",
@@ -485,12 +486,31 @@ def test_sigstore_keyless_bundle_signing_and_provenance(tmp_path: Path) -> None:
             "https://token.actions.githubusercontent.com",
         ],
     )
+    assert res_unverified.exit_code != 0
+
+    # Explicit opt-in accepts self-signed offline bundle
+    res_ver = runner.invoke(
+        app,
+        [
+            "verify-signature",
+            str(sdir),
+            "--sigstore-bundle",
+            str(bundle_file),
+            "--oidc-issuer",
+            "https://token.actions.githubusercontent.com",
+            "--allow-embedded-key",
+        ],
+    )
     assert res_ver.exit_code == 0
 
-    # SLSA provenance with Sigstore bundle
+    # SLSA provenance with offline Sigstore bundle rejects embedded key by default
     env = generate_provenance(sdir, algorithm="sigstore-bundle", signer_id="github-actions-oidc")
     prov_path = write_provenance(sdir, env)
-    prov_res = verify_provenance(sdir, provenance_path=prov_path)
+    prov_unverified = verify_provenance(sdir, provenance_path=prov_path)
+    assert prov_unverified.valid is False
+    assert prov_unverified.signature_verified is False
+
+    prov_res = verify_provenance(sdir, provenance_path=prov_path, allow_embedded_key=True)
     assert prov_res.valid is True
     assert prov_res.signature_verified is True
 

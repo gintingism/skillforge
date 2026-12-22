@@ -55,6 +55,7 @@ class SkillBenchmarkReport:
     skill_name: str
     total_cases: int
     profiles: list[ProfileMetrics] = field(default_factory=list)
+    synthetic_cases: bool = False
 
     @property
     def macro_f1(self) -> float:
@@ -77,6 +78,7 @@ class SkillBenchmarkReport:
             "skill": self.skill_name,
             "passed": self.passed,
             "total_cases": self.total_cases,
+            "synthetic_cases": self.synthetic_cases,
             "macro_f1": round(self.macro_f1, 4),
             "max_false_positive_rate": round(self.max_fpr, 4),
             "profiles": [p.to_dict() for p in self.profiles],
@@ -87,10 +89,16 @@ class SkillBenchmarkReport:
         lines = [
             f"Skill Trigger Benchmark: {self.skill_name} ({self.total_cases} cases)",
             f"Overall Status:          {status} (Macro F1: {self.macro_f1:.2%}, Max FPR: {self.max_fpr:.2%})",
-            "",
-            f"  {'Profile':<24} {'Prec':>7} {'Recall':>7} {'F1':>7} {'FPR':>7} {'TP/FP/TN/FN':>14} {'Latency':>9}",
-            "  " + "-" * 80,
         ]
+        if self.synthetic_cases:
+            lines.append("Note: Using synthetic fallback cases (no evals/evals.json found); scores are sanity checks only.")
+        lines.extend(
+            [
+                "",
+                f"  {'Profile':<24} {'Prec':>7} {'Recall':>7} {'F1':>7} {'FPR':>7} {'TP/FP/TN/FN':>14} {'Latency':>9}",
+                "  " + "-" * 80,
+            ]
+        )
         for p in self.profiles:
             counts = f"{p.tp}/{p.fp}/{p.tn}/{p.fn}"
             lines.append(
@@ -216,15 +224,17 @@ def run_benchmark(
     pkg = SkillPackage.load(package_dir)
     target_evals = evals_path or (package_dir / "evals" / "evals.json")
 
+    using_synthetic = False
     if target_evals.is_file():
         try:
             cases = json.loads(target_evals.read_text(encoding="utf-8"))
-        except Exception as exc:
+        except (OSError, json.JSONDecodeError) as exc:
             raise SkillForgeError(f"Failed to parse evals file {target_evals}: {exc}") from exc
         if not isinstance(cases, list) or not cases:
             raise SkillForgeError(f"Evals file {target_evals} must contain a non-empty list.")
     else:
         cases = _default_benchmark_cases(pkg)
+        using_synthetic = True
 
     profile_results: list[ProfileMetrics] = []
     skill_name = pkg.skill.name
@@ -275,4 +285,5 @@ def run_benchmark(
         skill_name=skill_name,
         total_cases=len(cases),
         profiles=profile_results,
+        synthetic_cases=using_synthetic,
     )

@@ -6,6 +6,7 @@ and multi-assistant deployment posture using Rich.
 
 from __future__ import annotations
 
+import shutil
 import time
 from pathlib import Path
 
@@ -16,10 +17,11 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from . import __version__
 from .adapters import detect_adapters
 from .registry import BuiltinRegistry
-from .security import SkillAuditor
-from .skill import SkillPackage
+from .security import AuditReport, SkillAuditor
+from .skill import discover_skill_packages
 
 
 def create_token_bar(used_tokens: int, max_tokens: int, width: int = 24) -> str:
@@ -46,51 +48,43 @@ def render_dashboard(project_dir: Path, console: Console | None = None) -> Layou
     # 1. Header
     header_text = Text()
     header_text.append("SKILLFORGE ", style="bold cyan")
-    header_text.append("v0.7.0", style="bold green")
+    header_text.append(f"v{__version__}", style="bold green")
     header_text.append("  :  Universal Agent Skill Manager & Security Sentinel\n", style="white")
     header_text.append(f"Workspace: {project_dir.resolve()}  ", style="dim")
     header_text.append("Status: Operational", style="bold green")
 
     layout["header"].update(Panel(header_text, box=box.ROUNDED, style="cyan"))
 
-    # Discover installed packages
+    # Discover installed packages via shared helper
     detected = detect_adapters(project_dir)
-    installed_packages: list[SkillPackage] = []
     auditor = SkillAuditor()
-
-    # Look for skills in current directory and adapter folders
-    search_dirs = [
+    search_dirs = (
         project_dir,
         project_dir / "skills",
         project_dir / ".claude" / "skills",
         project_dir / ".cursor" / "skills",
         project_dir / ".codex" / "skills",
-    ]
-    seen_names: set[str] = set()
-    for sdir in search_dirs:
-        if sdir.is_dir():
-            for sk in sdir.rglob("SKILL.md"):
-                pdir = sk.parent
-                try:
-                    pkg = SkillPackage.load(pdir)
-                    if pkg.skill.name not in seen_names:
-                        seen_names.add(pkg.skill.name)
-                        installed_packages.append(pkg)
-                except Exception:
-                    continue
+        project_dir / ".agents" / "skills",
+    )
+    installed_packages = list(discover_skill_packages(search_dirs).values())
 
-    builtin_count = len(BuiltinRegistry().search(""))
+    builtin_reg = BuiltinRegistry()
+    builtin_count = len(builtin_reg.search(""))
     total_tokens = sum(p.total_tokens for p in installed_packages)
 
-    # Audit installed skills
+    # Audit installed skills once and reuse reports below
+    audit_reports: dict[str, AuditReport] = {}
     audit_scores: list[int] = []
     critical_findings = 0
     warn_findings = 0
+    strict_issues = 0
     for pkg in installed_packages:
         report = auditor.audit_package(pkg)
+        audit_reports[pkg.skill.name] = report
         audit_scores.append(report.score)
-        critical_findings += sum(1 for f in report.findings if f.severity in ("CRITICAL", "HIGH"))
-        warn_findings += sum(1 for f in report.findings if f.severity == "MEDIUM")
+        critical_findings += sum(1 for f in report.findings if f.severity.value in ("CRITICAL", "HIGH"))
+        warn_findings += sum(1 for f in report.findings if f.severity.value == "MEDIUM")
+        strict_issues += len(pkg.skill.validate_strict_spec(source_dir=pkg.source_dir))
 
     avg_score = int(sum(audit_scores) / len(audit_scores)) if audit_scores else 100
 
@@ -127,10 +121,11 @@ def render_dashboard(project_dir: Path, console: Console | None = None) -> Layou
     sec_table.add_column("Metric", style="bold")
     sec_table.add_column("Value", justify="right")
 
+    sandbox_label = "[green]bwrap available[/]" if shutil.which("bwrap") else "[yellow]local best-effort[/]"
     sec_table.add_row("Security Grade", f"[{grade_color} bold]{grade} ({avg_score}/100)[/]")
     sec_table.add_row("High / Critical Findings", f"[{'red bold' if critical_findings else 'green'}]{critical_findings}[/]")
     sec_table.add_row("Medium Warnings", f"[{'yellow' if warn_findings else 'green'}]{warn_findings}[/]")
-    sec_table.add_row("Sandbox Guard Status", "[green bold]PASS (socket/proc blocked)[/]")
+    sec_table.add_row("Sandbox Backend", sandbox_label)
 
     layout["metrics"]["security"].update(
         Panel(sec_table, title="Security & Integrity Guard", box=box.ROUNDED, border_style=grade_color)
@@ -141,10 +136,15 @@ def render_dashboard(project_dir: Path, console: Console | None = None) -> Layou
     target_table.add_column("Target Assistant", style="bold")
     target_table.add_column("State", justify="right")
 
+    aaif_label = (
+        "[dim]No local skills[/]"
+        if not installed_packages
+        else ("[green]Compliant[/]" if strict_issues == 0 else f"[yellow]{strict_issues} issue(s)[/]")
+    )
     target_table.add_row("Detected Adapters", f"{len(detected)} detected")
     target_table.add_row("Local Skills Loaded", f"{len(installed_packages)} active")
     target_table.add_row("Built-in Catalog", f"{builtin_count} skills")
-    target_table.add_row("Standard AAIF / 2026", "[green]Compliant[/]")
+    target_table.add_row("Strict AAIF Spec", aaif_label)
 
     layout["metrics"]["targets"].update(
         Panel(target_table, title="Ecosystem & Adapters", box=box.ROUNDED, border_style="magenta")
@@ -160,20 +160,22 @@ def render_dashboard(project_dir: Path, console: Console | None = None) -> Layou
 
     if not installed_packages:
         # Show sample of built-ins if no local skills installed in workspace
-        builtins = BuiltinRegistry().search("")[:8]
+        builtins = builtin_reg.search("")[:8]
         for b in builtins:
-            t_est = b.body_tokens
+            b_pkg = builtin_reg.get_package(b.name)
+            b_rep = auditor.audit_package(b_pkg)
+            b_col = "green" if b_rep.score >= 90 else ("yellow" if b_rep.score >= 70 else "red")
             skills_table.add_row(
                 b.name,
-                f"{t_est:,}",
-                "[green]Progressive[/]",
-                "[green]100/100[/]",
+                f"{b.body_tokens:,}",
+                "[green]Progressive[/]" if b_pkg.references or b.body_tokens < 2000 else "[yellow]Monolithic[/]",
+                f"[{b_col}]{b_rep.score}/100[/]",
                 (b.description[:65] + "...") if len(b.description) > 65 else b.description,
             )
     else:
         for pkg in installed_packages[:12]:
             t_est = pkg.total_tokens
-            sec_rep = auditor.audit_package(pkg)
+            sec_rep = audit_reports[pkg.skill.name]
             sec_col = "green" if sec_rep.score >= 90 else ("yellow" if sec_rep.score >= 70 else "red")
             tier = "[green]Progressive[/]" if len(pkg.references) > 0 or t_est < 2000 else "[yellow]Monolithic[/]"
             skills_table.add_row(

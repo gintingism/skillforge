@@ -253,13 +253,27 @@ def scaffold_org_registry(org: str = "acme", domain_ns: str = "com.acme") -> Org
 def _is_trusted_upstream(upstream: str, org: str, trusted_prefixes: list[str]) -> bool:
     up = upstream.strip().lower()
     if not up:
-        return True
-    parsed = urlparse(up)
-    if parsed.scheme != "https":
         return False
-    if (parsed.hostname or "").lower() == "github.com" and parsed.path.lower().startswith(f"/{org.lower()}/"):
+    parsed = urlparse(up)
+    if parsed.scheme != "https" or not parsed.hostname:
+        return False
+    host = parsed.hostname.lower()
+    path = parsed.path.lower()
+    if host == "github.com" and path.startswith(f"/{org.lower()}/"):
         return True
-    return any(up.startswith(prefix.strip().lower()) for prefix in trusted_prefixes if prefix.strip())
+    for raw_prefix in trusted_prefixes:
+        prefix = raw_prefix.strip().lower()
+        if not prefix:
+            continue
+        p_parsed = urlparse(prefix)
+        if p_parsed.scheme != "https" or not p_parsed.hostname:
+            continue
+        p_path = p_parsed.path.rstrip("/")
+        if host == p_parsed.hostname.lower() and (
+            not p_path or path == p_path or path.startswith(f"{p_path}/")
+        ):
+            return True
+    return False
 
 
 def quarantine_untrusted_updates(
@@ -276,18 +290,21 @@ def quarantine_untrusted_updates(
     for entry in candidate.entries:
         prev = baseline.find_entry(entry.id)
         reasons: list[str] = []
+        upstream_trusted = _is_trusted_upstream(entry.upstream, candidate.organization, prefixes)
 
-        if entry.upstream and not _is_trusted_upstream(entry.upstream, candidate.organization, prefixes):
-            if prev is None or prev.upstream.lower() != entry.upstream.lower() or prev.sha256 != entry.sha256:
+        if entry.upstream and not upstream_trusted:
+            if prev is None or prev.upstream.lower() != entry.upstream.lower() or prev.sha256 != entry.sha256 or prev.status != entry.status:
                 reasons.append(f"untrusted upstream '{entry.upstream}'")
 
         if entry.status == "approved" and not entry.sha256:
             reasons.append("approved entry missing pinned sha256")
 
+        if entry.status == "approved" and prev is not None and prev.status != "approved" and not upstream_trusted:
+            reasons.append(f"status changed ({prev.status} -> approved) without trusted upstream")
+
         if prev is not None and prev.status == "approved" and entry.status == "approved":
-            if prev.sha256 and entry.sha256 and prev.sha256 != entry.sha256:
-                if not entry.upstream or not _is_trusted_upstream(entry.upstream, candidate.organization, prefixes):
-                    reasons.append(f"sha256 changed ({prev.sha256[:12]} -> {entry.sha256[:12]}) without trusted upstream")
+            if prev.sha256 and entry.sha256 and prev.sha256 != entry.sha256 and not upstream_trusted:
+                reasons.append(f"sha256 changed ({prev.sha256[:12]} -> {entry.sha256[:12]}) without trusted upstream")
 
         if reasons and entry.status != "quarantine":
             prev_status = entry.status

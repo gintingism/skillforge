@@ -5,6 +5,7 @@ from __future__ import annotations
 import difflib
 import json
 import logging
+import shutil
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -535,40 +536,34 @@ def install(
     """Install a skill from a registry into detected assistant targets."""
     try:
         staging_dir = project / ".skillforge-staging"
-        skill_path = _registry(registry).install(name, staging_dir)
-        package = SkillPackage.load(skill_path.parent if skill_path.name == "SKILL.md" else skill_path)
+        try:
+            skill_path = _registry(registry).install(name, staging_dir)
+            package = SkillPackage.load(skill_path.parent if skill_path.name == "SKILL.md" else skill_path)
 
-        if not insecure and audit_gate:
-            report = SkillAuditor().audit_package(package)
-            if report.score < min_score or any(f.severity in (Severity.CRITICAL, Severity.HIGH) for f in report.findings):
-                typer.echo(
-                    f"Security audit gate rejected installation for '{package.skill.name}' (Score: {report.score}/{min_score})",
-                    err=True,
-                )
-                for f in report.findings:
-                    if f.severity in (Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM):
-                        typer.echo(f"  [{f.severity.value}] {f.rule_id}: {f.message}", err=True)
-                typer.echo("Use --insecure to bypass this security gate if you trust the source.", err=True)
-                raise typer.Exit(code=2)
+            if not insecure and audit_gate:
+                report = SkillAuditor().audit_package(package)
+                if report.score < min_score or any(f.severity in (Severity.CRITICAL, Severity.HIGH) for f in report.findings):
+                    typer.echo(
+                        f"Security audit gate rejected installation for '{package.skill.name}' (Score: {report.score}/{min_score})",
+                        err=True,
+                    )
+                    for f in report.findings:
+                        if f.severity in (Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM):
+                            typer.echo(f"  [{f.severity.value}] {f.rule_id}: {f.message}", err=True)
+                    typer.echo("Use --insecure to bypass this security gate if you trust the source.", err=True)
+                    raise typer.Exit(code=2)
 
-        adapters = detect_adapters(project, global_scope=global_install)
-        if not adapters:
-            typer.echo("No supported assistant target detected.", err=True)
-            raise typer.Exit(code=1)
+            adapters = detect_adapters(project, global_scope=global_install)
+            if not adapters:
+                typer.echo("No supported assistant target detected.", err=True)
+                raise typer.Exit(code=1)
 
-        for adapter in adapters:
-            installed_dest = adapter.install(package, project)
-            typer.echo(f"Installed {installed_dest}")
-
-        # Clean up staging
-        if staging_dir.exists():
-            for child in staging_dir.rglob("*"):
-                if child.is_file():
-                    child.unlink()
-            for child in sorted(staging_dir.rglob("*"), reverse=True):
-                if child.is_dir():
-                    child.rmdir()
-            staging_dir.rmdir()
+            for adapter in adapters:
+                installed_dest = adapter.install(package, project)
+                typer.echo(f"Installed {installed_dest}")
+        finally:
+            if staging_dir.exists():
+                shutil.rmtree(staging_dir, ignore_errors=True)
 
     except (SkillForgeError, OSError) as exc:
         typer.echo(str(exc), err=True)
@@ -599,7 +594,7 @@ def add(
             typer.echo(f"Security audit passed (Score: {report.score}/100)")
 
         if dry_run:
-            allowed_tools = package.skill.metadata.get("allowed-tools", "unrestricted/none")
+            allowed_tools = package.skill.allowed_tools or "unrestricted/none"
             typer.echo(f"\n5-Check Pre-Install Preview: {package.skill.name}")
             typer.echo(f"  1. Audit Score:    {report.score if report else 'SKIPPED'}/100 ({len(report.findings) if report else 0} findings)")
             typer.echo(f"  2. Allowed Tools:  {allowed_tools}")
@@ -622,9 +617,14 @@ def add(
         lock_data: dict[str, Any] = {}
         if lock_file.is_file():
             try:
-                lock_data = json.loads(lock_file.read_text(encoding="utf-8"))
-            except Exception:
-                pass
+                loaded_lock = json.loads(lock_file.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                typer.echo(f"Refusing to overwrite unreadable lockfile {lock_file}: {exc}", err=True)
+                raise typer.Exit(code=1) from exc
+            if not isinstance(loaded_lock, dict):
+                typer.echo(f"Refusing to overwrite invalid lockfile {lock_file}: expected JSON object.", err=True)
+                raise typer.Exit(code=1)
+            lock_data = loaded_lock
         lock_data[package.skill.name] = {
             "spec": spec,
             "version": package.skill.metadata.get("version", "unknown"),
@@ -654,7 +654,7 @@ def sync(
 
     try:
         lock_data = json.loads(lock_file.read_text(encoding="utf-8"))
-    except Exception as exc:
+    except (OSError, json.JSONDecodeError) as exc:
         typer.echo(f"Invalid skillforge.lock JSON: {exc}", err=True)
         raise typer.Exit(code=1) from exc
 
@@ -722,7 +722,7 @@ def verify(
 
     try:
         lock_data = json.loads(lock_file.read_text(encoding="utf-8"))
-    except Exception as exc:
+    except (OSError, json.JSONDecodeError) as exc:
         typer.echo(f"Invalid skillforge.lock JSON: {exc}", err=True)
         raise typer.Exit(code=1) from exc
 
@@ -801,8 +801,10 @@ def _discover_packages(
     builtin: bool = False,
 ) -> dict[str, SkillPackage]:
     """Discover installed or packaged skills across assistant layouts."""
-    packages: dict[str, SkillPackage] = {}
+    from .skill import discover_skill_packages
+
     if builtin:
+        packages: dict[str, SkillPackage] = {}
         reg = BuiltinRegistry()
         for skill in reg.search(""):
             packages[skill.name] = reg.get_package(skill.name)
@@ -819,32 +821,15 @@ def _discover_packages(
             Path.home() / ".codex" / "skills",
             Path.home() / ".agents" / "skills",
         )
-        for root in global_roots:
-            if root.is_dir():
-                for skill_md in sorted(root.glob("*/SKILL.md")):
-                    try:
-                        pkg = SkillPackage.load(skill_md.parent)
-                        packages.setdefault(pkg.skill.name, pkg)
-                    except Exception:
-                        pass
-        return packages
+        return discover_skill_packages(global_roots)
 
     target = path or Path(".")
     if target.is_file() or (target / "SKILL.md").is_file():
         pkg = SkillPackage.load(target)
-        packages[pkg.skill.name] = pkg
-        return packages
-
-    # Direct child folders with SKILL.md (e.g. if path is already a skills/ dir)
-    if target.is_dir():
-        for skill_md in sorted(target.glob("*/SKILL.md")):
-            try:
-                pkg = SkillPackage.load(skill_md.parent)
-                packages.setdefault(pkg.skill.name, pkg)
-            except Exception:
-                pass
+        return {pkg.skill.name: pkg}
 
     search_roots = (
+        target,
         target / ".claude" / "skills",
         target / ".cursor" / "skills",
         target / ".gemini" / "skills",
@@ -858,16 +843,7 @@ def _discover_packages(
         target / ".agents" / "skills",
         target / ".skillforge",
     )
-    for root in search_roots:
-        if root.is_dir():
-            for skill_md in sorted(root.glob("*/SKILL.md")):
-                try:
-                    pkg = SkillPackage.load(skill_md.parent)
-                    packages.setdefault(pkg.skill.name, pkg)
-                except Exception:
-                    pass
-
-    return packages
+    return discover_skill_packages(search_roots)
 
 
 @app.command()
@@ -1080,8 +1056,8 @@ def diff(
                     if pkg_a.skill.name in data:
                         entry = data[pkg_a.skill.name]
                         remote_spec = entry.get("spec") if isinstance(entry, dict) else str(entry)
-                except Exception:
-                    pass
+                except (OSError, json.JSONDecodeError) as exc:
+                    logging.warning("Skipping unreadable lockfile %s: %s", lock_file, exc)
             if not remote_spec:
                 typer.echo(f"No second target provided and no lockfile spec found for '{pkg_a.skill.name}'.", err=True)
                 raise typer.Exit(code=1)
@@ -1173,8 +1149,8 @@ def remove(
                 del lock_data[name]
                 lock_file.write_text(json.dumps(lock_data, indent=2), encoding="utf-8")
                 typer.echo(f"Removed '{name}' from skillforge.lock")
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError) as exc:
+            typer.echo(f"Warning: could not update {lock_file}: {exc}", err=True)
 
     if not removed_any:
         typer.echo(f"Skill '{name}' was not found in any detected assistants.")
@@ -1245,7 +1221,7 @@ def tui_command(
     """Launch interactive terminal dashboard showing token budgets, security posture, and skills."""
     from .tui import run_tui
 
-    run_tui(project, watch=watch)
+    run_tui(project, watch=False if static else watch)
 
 
 @app.command("bench")
@@ -1349,10 +1325,11 @@ def run_sandboxed_command(
     from .sandbox_runner import run_in_sandbox
 
     try:
+        # Omit default backend so mocked CLI compatibility checks match exact kwargs.
+        sb_kwargs: dict[str, Any] = {"script_args": args, "timeout_sec": timeout}
         if backend != "auto":
-            res = run_in_sandbox(script, script_args=args, timeout_sec=timeout, backend=backend)
-        else:
-            res = run_in_sandbox(script, script_args=args, timeout_sec=timeout)
+            sb_kwargs["backend"] = backend
+        res = run_in_sandbox(script, **sb_kwargs)
         if json_output:
             typer.echo(json.dumps(res.to_dict(), indent=2))
         else:
@@ -1843,7 +1820,12 @@ def pack_bundle_command(
             if not local_cand.is_absolute():
                 local_cand = manifest.parent / entry.source
             if local_cand.exists():
-                pkg = SkillPackage.load(local_cand)
+                try:
+                    pkg = SkillPackage.load(local_cand)
+                except (SkillForgeError, OSError) as exc:
+                    results.append({"name": entry.name, "source": entry.source, "passed": False, "error": str(exc)})
+                    all_passed = False
+                    continue
         if pkg is None:
             results.append({"name": entry.name, "source": entry.source, "passed": False, "error": "Skill source not found locally/builtin"})
             all_passed = False

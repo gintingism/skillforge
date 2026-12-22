@@ -368,10 +368,14 @@ _EXFILTRATION_ENDPOINT_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 
 _HARDCODED_SECRET_PATTERNS: list[tuple[str, re.Pattern[str], Severity]] = [
     ("SEC-006", re.compile(r"\bghp_[A-Za-z0-9]{36}\b"), Severity.CRITICAL),
-    ("SEC-006", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{82}\b"), Severity.CRITICAL),
-    ("SEC-006", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{32,}\b"), Severity.CRITICAL),
+    ("SEC-006", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{50,}\b"), Severity.CRITICAL),
+    ("SEC-006", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}\b"), Severity.CRITICAL),
+    ("SEC-006", re.compile(r"\bsk-proj-[A-Za-z0-9_-]{20,}\b"), Severity.CRITICAL),
     ("SEC-006", re.compile(r"\bAIzaSy[A-Za-z0-9_-]{33}\b"), Severity.CRITICAL),
     ("SEC-006", re.compile(r"\bAKIA[0-9A-Z]{16}\b"), Severity.HIGH),
+    ("SEC-006", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{24,}\b"), Severity.CRITICAL),
+    ("SEC-006", re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}\b"), Severity.CRITICAL),
+    ("SEC-006", re.compile(r"\bhf_[A-Za-z0-9]{25,}\b"), Severity.HIGH),
 ]
 
 _OVERBROAD_TRIGGER_PATTERN = re.compile(
@@ -1799,7 +1803,8 @@ class SkillAuditor:
 
 def _discover_collection_packages(root: Path) -> list[SkillPackage]:
     """Discover skill packages within a collection directory or project root."""
-    packages: dict[str, SkillPackage] = {}
+    from .skill import discover_skill_packages
+
     search_roots = (
         root,
         root / "skills",
@@ -1816,14 +1821,7 @@ def _discover_collection_packages(root: Path) -> list[SkillPackage]:
         root / ".skillforge",
         root / "src" / "skillforge" / "builtin_skills",
     )
-    for candidate in search_roots:
-        if candidate.is_dir():
-            for skill_md in sorted(candidate.glob("*/SKILL.md")):
-                try:
-                    pkg = SkillPackage.load(skill_md.parent)
-                    packages.setdefault(pkg.skill.name, pkg)
-                except Exception:
-                    pass
+    packages = discover_skill_packages(search_roots)
     return [packages[name] for name in sorted(packages)]
 
 

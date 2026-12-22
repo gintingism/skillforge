@@ -123,6 +123,7 @@ def check_lockfile_updates(
 
         remote_sha: str | None = None
         remote_commit: str | None = None
+        fetch_failed = False
         try:
             upstream_pkg = _fetch_upstream_package(
                 spec=spec,
@@ -132,8 +133,9 @@ def check_lockfile_updates(
             )
             remote_sha = upstream_pkg.compute_sha256()
             remote_commit = upstream_pkg.commit_sha
-        except Exception:
+        except (SkillForgeError, OSError):
             remote_sha = None
+            fetch_failed = True
 
         if local_pkg is None:
             status = "MISSING_LOCAL"
@@ -144,6 +146,8 @@ def check_lockfile_updates(
         elif remote_sha is not None and locked_sha and remote_sha != locked_sha:
             status = "UPDATE_AVAILABLE"
             updates += 1
+        elif fetch_failed:
+            status = "FETCH_FAILED"
         else:
             status = "UP_TO_DATE"
 

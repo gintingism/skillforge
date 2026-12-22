@@ -278,6 +278,9 @@ class SkillSigner:
             else:
                 issues.append(f"Unsupported signing algorithm: {algorithm}")
 
+        else:
+            issues.append("No verification key provided: signature was not cryptographically verified.")
+
         is_valid = len(issues) == 0
         return VerificationResult(
             valid=is_valid,
@@ -339,7 +342,7 @@ class SkillSigner:
             )
         try:
             sig_data = json.loads(sig_file.read_text(encoding="utf-8"))
-        except Exception as exc:
+        except (OSError, json.JSONDecodeError) as exc:
             return VerificationResult(
                 valid=False,
                 signer_id="unknown",
@@ -372,6 +375,9 @@ class SkillSigner:
             else:
                 issues.append(f"Unsupported signing algorithm: {algorithm}")
 
+        else:
+            issues.append("No verification key provided: lockfile signature was not cryptographically verified.")
+
         return VerificationResult(
             valid=len(issues) == 0,
             signer_id=sig_data.get("signer_id", "unknown"),
@@ -391,11 +397,11 @@ class SkillSigner:
         private_key_pem: str | None = None,
         rekor_log_id: str | None = None,
     ) -> tuple[dict[str, Any], str]:
-        """Generate a Sigstore Bundle v0.3 DSSE envelope with OIDC identity and Rekor log metadata.
+        """Generate an offline Ed25519 DSSE bundle envelope structured like Sigstore Bundle v0.3.
 
-        Uses an ephemeral Ed25519 keypair when private_key_pem is omitted (mirroring keyless
-        Fulcio short-lived signing) and embeds the verification public key alongside OIDC claims.
-        Returns (bundle_dict, public_key_pem).
+        Offline bundles are self-signed (no Fulcio certificate or Rekor Merkle proof) and
+        must be verified against an externally pinned public key. For live keyless Fulcio/Rekor
+        attestation, use sign_sigstore_online(). Returns (bundle_dict, public_key_pem).
         """
         import base64
 
@@ -466,8 +472,9 @@ class SkillSigner:
         expected_issuer: str | None = None,
         expected_identity: str | None = None,
         public_key_pem: str | None = None,
+        allow_embedded_key: bool = False,
     ) -> VerificationResult:
-        """Verify a Sigstore Bundle v0.3 envelope, OIDC identity claims, Rekor digest, and skill files."""
+        """Verify an offline Sigstore-format DSSE bundle against an externally pinned public key."""
         import base64
 
         if not bundle_path.is_file():
@@ -523,7 +530,7 @@ class SkillSigner:
             canonical = base64.b64decode(payload_b64)
             expected_manifest: dict[str, str] = json.loads(canonical.decode("utf-8"))
             sig_bytes = base64.b64decode(str(sigs[0].get("sig", "")))
-        except Exception as exc:
+        except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             issues.append(f"Failed to decode DSSE payload or signature: {exc}")
             return VerificationResult(
                 valid=False,
@@ -534,10 +541,19 @@ class SkillSigner:
                 issues=issues,
             )
 
-        pub_pem = public_key_pem or str((vm.get("publicKey") or {}).get("pem", ""))
-        if not pub_pem:
+        if public_key_pem:
+            pub_pem = public_key_pem
+        elif allow_embedded_key:
+            pub_pem = str((vm.get("publicKey") or {}).get("pem", ""))
+        else:
+            pub_pem = ""
+            issues.append(
+                "Offline bundle requires an externally pinned --key-file public key "
+                "(pass --online for live Sigstore Fulcio/Rekor verification)."
+            )
+        if not pub_pem and allow_embedded_key:
             issues.append("No public key available in Sigstore bundle verificationMaterial")
-        elif not cls._verify_ed25519(pub_pem, canonical, sig_bytes.hex()):
+        elif pub_pem and not cls._verify_ed25519(pub_pem, canonical, sig_bytes.hex()):
             issues.append("Sigstore DSSE Ed25519 signature verification failed")
 
         tlog_entries = vm.get("tlogEntries", []) if isinstance(vm.get("tlogEntries"), list) else []

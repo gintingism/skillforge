@@ -44,6 +44,24 @@ def estimate_tokens(text: str) -> int:
     return max(1, (len(stripped) + 3) // 4)
 
 
+def discover_skill_packages(roots: tuple[Path, ...] | list[Path]) -> dict[str, "SkillPackage"]:
+    """Load unique SkillPackage directories found directly under the given roots."""
+    import logging
+
+    packages: dict[str, SkillPackage] = {}
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for skill_md in sorted(root.glob("*/SKILL.md")):
+            try:
+                pkg = SkillPackage.load(skill_md.parent)
+            except (SkillParseError, SkillValidationError, OSError) as exc:
+                logging.getLogger(__name__).warning("Skipping invalid skill %s: %s", skill_md, exc)
+                continue
+            packages.setdefault(pkg.skill.name, pkg)
+    return packages
+
+
 @dataclass(frozen=True, slots=True)
 class Skill:
     """A portable skill with validated YAML metadata and Markdown content."""

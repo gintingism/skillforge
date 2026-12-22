@@ -1,7 +1,8 @@
-"""Zero-trust isolated sandbox runner for bundled agent skill scripts.
+"""Best-effort isolated sandbox runner for bundled agent skill scripts.
 
-Executes Python scripts inside an ephemeral filesystem jail with network sockets,
-subprocess spawning, host environment variables, and out-of-jail writes blocked.
+Uses OS isolation (bwrap, Docker, or OpenSandbox) when available. On local fallback,
+Python scripts run with monkey-patched socket/subprocess/open guards (not an OS jail);
+shell and Node.js scripts only receive a stripped environment.
 """
 
 from __future__ import annotations
@@ -303,7 +304,6 @@ def run_in_sandbox(
             if sys_key in os.environ:
                 safe_env[sys_key] = os.environ[sys_key]
 
-        cmd, resolved_backend = _resolve_runtime_command(staged_script, args)
         if norm_backend == "docker":
             if not shutil.which("docker"):
                 raise SkillForgeError("Docker CLI ('docker') not found for --backend docker.")
@@ -314,14 +314,16 @@ def run_in_sandbox(
                 raise SkillForgeError("AAIF OpenSandbox CLI ('opensandbox') not found for --backend opensandbox.")
             cmd = _wrap_with_opensandbox(staged_script, args, work_dir, timeout_sec=timeout_sec)
             resolved_backend = "opensandbox"
-        elif norm_backend == "bwrap":
-            if not shutil.which("bwrap"):
-                raise SkillForgeError("Linux bubblewrap ('bwrap') not found for --backend bwrap.")
-            cmd = _wrap_with_bwrap(cmd, work_dir, guard_dir if resolved_backend == "python-capability-jail" else None)
-            resolved_backend = "bwrap"
-        elif norm_backend == "auto" and use_os_jail and shutil.which("bwrap"):
-            cmd = _wrap_with_bwrap(cmd, work_dir, guard_dir if resolved_backend == "python-capability-jail" else None)
-            resolved_backend = "bwrap"
+        else:
+            cmd, resolved_backend = _resolve_runtime_command(staged_script, args)
+            if norm_backend == "bwrap":
+                if not shutil.which("bwrap"):
+                    raise SkillForgeError("Linux bubblewrap ('bwrap') not found for --backend bwrap.")
+                cmd = _wrap_with_bwrap(cmd, work_dir, guard_dir if resolved_backend == "python-capability-jail" else None)
+                resolved_backend = "bwrap"
+            elif norm_backend == "auto" and use_os_jail and shutil.which("bwrap"):
+                cmd = _wrap_with_bwrap(cmd, work_dir, guard_dir if resolved_backend == "python-capability-jail" else None)
+                resolved_backend = "bwrap"
 
         timed_out = False
         try:

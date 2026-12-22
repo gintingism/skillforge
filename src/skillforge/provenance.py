@@ -259,6 +259,7 @@ def verify_provenance(
     skill_dir: Path,
     provenance_path: Path | None = None,
     signing_key: str | None = None,
+    allow_embedded_key: bool = False,
 ) -> ProvenanceVerificationResult:
     """Verify SLSA v1.0 provenance subject digests and optional HMAC signature against disk."""
     target_dir = skill_dir.parent if skill_dir.is_file() else skill_dir
@@ -350,10 +351,18 @@ def verify_provenance(
         canonical = _canonical_statement_bytes(statement)
         first_sig = str(first_entry.get("sig", ""))
         vm = raw.get("verificationMaterial", {}) if isinstance(raw, dict) and isinstance(raw.get("verificationMaterial"), dict) else {}
-        pub_pem = signing_key or str((vm.get("publicKey") or {}).get("pem", ""))
-        if not pub_pem:
-            issues.append("Sigstore provenance bundle missing public key in verificationMaterial.")
+        if signing_key:
+            pub_pem = signing_key
+        elif allow_embedded_key:
+            pub_pem = str((vm.get("publicKey") or {}).get("pem", ""))
         else:
+            pub_pem = ""
+            issues.append(
+                "Offline Sigstore provenance bundle requires an externally pinned signing_key public key."
+            )
+        if not pub_pem and allow_embedded_key:
+            issues.append("Sigstore provenance bundle missing public key in verificationMaterial.")
+        elif pub_pem:
             try:
                 if SkillSigner._verify_ed25519(pub_pem, canonical, first_sig):
                     sig_verified = True

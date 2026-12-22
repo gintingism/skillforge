@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import __version__
 from .errors import SkillForgeError
 from .security import SkillAuditor
 from .skill import SkillPackage
@@ -162,7 +163,7 @@ class RemoteIndex:
                 self._skills = [RemoteSkillRecord.from_dict(item) for item in data.get("skills", [])]
                 if self._skills:
                     return
-            except Exception:
+            except (OSError, json.JSONDecodeError, TypeError, ValueError):
                 pass
 
         # Fallback to curated seeds
@@ -236,19 +237,19 @@ class RemoteIndex:
                 )
                 self.add_or_update(record)
                 found.append(record)
-            except Exception:
+            except (SkillForgeError, OSError, TypeError, ValueError):
                 continue
 
         self.save_index()
         return found
 
     def sync_from_url(self, url: str) -> int:
-        """Fetch remote index JSON from a remote URL."""
-        if not (url.startswith("https://") or url.startswith("http://")):
-            raise RemoteIndexError(f"Index URL must use HTTP or HTTPS: {url}")
+        """Fetch remote index JSON from an HTTPS URL."""
+        if not url.startswith("https://"):
+            raise RemoteIndexError(f"Index URL must use HTTPS: {url}")
 
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "SkillForge/0.5.0"})
+            req = urllib.request.Request(url, headers={"User-Agent": f"SkillForge/{__version__}"})
             with urllib.request.urlopen(req, timeout=10) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
 
@@ -257,5 +258,5 @@ class RemoteIndex:
                 self.add_or_update(RemoteSkillRecord.from_dict(item))
             self.save_index()
             return len(items)
-        except Exception as exc:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
             raise RemoteIndexError(f"Failed to fetch remote index from {url}: {exc}") from exc

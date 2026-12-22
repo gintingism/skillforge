@@ -59,7 +59,7 @@ class SkillLanguageServer:
                 if re.match(r"^/[a-zA-Z]:", path_str):
                     path_str = path_str[1:]
                 return Path(path_str)
-        except Exception:
+        except (ValueError, OSError):
             pass
         return None
 
@@ -163,7 +163,7 @@ class SkillLanguageServer:
                                     "message": "Required frontmatter field 'name' is missing.",
                                 }
                             )
-                        elif not re.fullmatch(r"^[a-z0-9][a-z0-9-]*$", str(meta["name"])):
+                        elif not re.fullmatch(r"^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$", str(meta["name"])) or "--" in str(meta["name"]):
                             diagnostics.append(
                                 {
                                     "range": {
@@ -447,7 +447,7 @@ class SkillLanguageServer:
                                 },
                             }
                         )
-                except Exception:
+                except (SkillForgeError, ValueError, TypeError):
                     pass
             return {"jsonrpc": "2.0", "id": msg_id, "result": actions}
 
@@ -495,7 +495,7 @@ class SkillLanguageServer:
 
             try:
                 msg = json.loads(body_bytes.decode("utf-8"))
-            except Exception:
+            except (UnicodeDecodeError, json.JSONDecodeError):
                 continue
 
             response = self.handle_message(msg)

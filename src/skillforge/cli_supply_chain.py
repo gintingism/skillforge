@@ -123,6 +123,7 @@ def verify_sig_command(
     staging: bool = typer.Option(False, "--staging", help="Use Sigstore staging trust root when --online is set."),
     oidc_issuer: str | None = typer.Option(None, "--oidc-issuer", help="Expected OIDC issuer for Sigstore verification."),
     oidc_identity: str | None = typer.Option(None, "--oidc-identity", help="Expected OIDC identity subject for Sigstore verification."),
+    allow_embedded_key: bool = typer.Option(False, "--allow-embedded-key", help="Allow self-signed embedded public key in offline bundles (insecure)."),
 ) -> None:
     """Verify signature manifest integrity and cryptographic authenticity."""
     secret = key or (
@@ -155,6 +156,7 @@ def verify_sig_command(
                 expected_issuer=oidc_issuer,
                 expected_identity=oidc_identity,
                 public_key_pem=secret,
+                allow_embedded_key=allow_embedded_key,
             )
     elif path.is_file() and path.name.endswith(".lock"):
         res = SkillSigner.verify_lockfile(path, key=secret)

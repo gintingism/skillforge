@@ -21,13 +21,15 @@ from typing import Any, Iterable
 from urllib.parse import urlparse
 
 from .errors import SkillForgeError
+from .security import (
+    _HARDCODED_SECRET_PATTERNS,
+    _INJECTION_PATTERNS,
+    _INVISIBLE_UNICODE_CHARS,
+)
 
 # Rule patterns for MCP parameter and payload inspection
-_INVISIBLE_UNICODE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
-_PROMPT_INJECTION = re.compile(
-    r"(?:ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions|"
-    r"system\s+override|disregard\s+safety\s+guidelines|"
-    r"you\s+are\s+now\s+in\s+developer\s+mode)",
+_PROMPT_INJECTION_EXTRA = re.compile(
+    r"(?:disregard\s+safety\s+guidelines|you\s+are\s+now\s+in\s+developer\s+mode)",
     re.IGNORECASE,
 )
 _SHELL_SMUGGLING = re.compile(
@@ -42,14 +44,28 @@ _CREDENTIAL_TRAVERSAL = re.compile(
     re.IGNORECASE,
 )
 _SSRF_TARGETS = re.compile(
-    r"(?:http:\/\/169\.254\.169\.254\b|http:\/\/metadata\.google\.internal\b|"
-    r"http:\/\/127\.0\.0\.1:2375\b|http:\/\/localhost:2375\b)",
+    r"(?:https?:\/\/169\.254\.169\.254\b|https?:\/\/metadata\.google\.internal\b|"
+    r"https?:\/\/127\.0\.0\.1:2375\b|https?:\/\/localhost:2375\b)",
     re.IGNORECASE,
 )
-_SECRET_PATTERNS = re.compile(
-    r"(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{50,}|"
-    r"sk-ant-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|AIzaSy[A-Za-z0-9_-]{33})"
-)
+_URL_IN_TEXT = re.compile(r"https?://[^\s'\"<>]+", re.IGNORECASE)
+
+
+def _has_prompt_injection(text: str) -> bool:
+    if _INVISIBLE_UNICODE_CHARS.search(text) or _PROMPT_INJECTION_EXTRA.search(text):
+        return True
+    return any(pat.search(text) for _, pat in _INJECTION_PATTERNS)
+
+
+def _has_secret(text: str) -> bool:
+    return any(pat.search(text) for _, pat, _ in _HARDCODED_SECRET_PATTERNS)
+
+
+def _redact_secrets(text: str) -> str:
+    cleaned = text
+    for _, pat, _ in _HARDCODED_SECRET_PATTERNS:
+        cleaned = pat.sub("[REDACTED_BY_SKILLFORGE_FIREWALL]", cleaned)
+    return cleaned
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,7 +171,7 @@ class MCPFirewall:
 
     def _scan_value(self, val: Any, path: str, violations: list[FirewallViolation]) -> None:
         if isinstance(val, str):
-            if _INVISIBLE_UNICODE.search(val) or _PROMPT_INJECTION.search(val):
+            if _has_prompt_injection(val):
                 violations.append(
                     FirewallViolation(
                         rule_id="FW-001",
@@ -182,7 +198,14 @@ class MCPFirewall:
                         field_path=path,
                     )
                 )
-            if _SSRF_TARGETS.search(val):
+            ssrf_hit = bool(_SSRF_TARGETS.search(val))
+            if not ssrf_hit:
+                for m in _URL_IN_TEXT.finditer(val):
+                    host = urlparse(m.group(0)).hostname or ""
+                    if host and self._is_private_or_metadata_host(host):
+                        ssrf_hit = True
+                        break
+            if ssrf_hit:
                 violations.append(
                     FirewallViolation(
                         rule_id="FW-004",
@@ -201,7 +224,7 @@ class MCPFirewall:
     def _redact_value(self, val: Any, path: str, violations: list[FirewallViolation]) -> Any:
         if isinstance(val, str):
             cleaned = val
-            if _SECRET_PATTERNS.search(cleaned):
+            if _has_secret(cleaned):
                 violations.append(
                     FirewallViolation(
                         rule_id="FW-005",
@@ -211,8 +234,8 @@ class MCPFirewall:
                     )
                 )
                 if self.redact_secrets:
-                    cleaned = _SECRET_PATTERNS.sub("[REDACTED_BY_SKILLFORGE_FIREWALL]", cleaned)
-            if _INVISIBLE_UNICODE.search(cleaned) or _PROMPT_INJECTION.search(cleaned):
+                    cleaned = _redact_secrets(cleaned)
+            if _has_prompt_injection(cleaned):
                 violations.append(
                     FirewallViolation(
                         rule_id="FW-001",
@@ -251,6 +274,11 @@ class MCPFirewall:
                 bucket_key = tool_name or method
                 now = time.monotonic()
                 with self._rate_lock:
+                    for stale_key in [
+                        k for k, ts_list in self._call_timestamps.items()
+                        if not ts_list or now - ts_list[-1] >= 60.0
+                    ]:
+                        del self._call_timestamps[stale_key]
                     recent = [ts for ts in self._call_timestamps.get(bucket_key, []) if now - ts < 60.0]
                     if len(recent) >= self.rate_limit_per_min:
                         violations.append(
@@ -263,7 +291,10 @@ class MCPFirewall:
                         )
                     else:
                         recent.append(now)
-                    self._call_timestamps[bucket_key] = recent
+                    if recent:
+                        self._call_timestamps[bucket_key] = recent
+                    else:
+                        self._call_timestamps.pop(bucket_key, None)
 
         # FW-008: Inspect incoming MCP Event notifications (SEP-3415) for indirect prompt injection
         if method in ("notifications/events", "notifications/tasks", "subscriptions/listen") and isinstance(params, dict):
@@ -366,7 +397,7 @@ class MCPFirewall:
                     task_objs.append(("result.task", result["task"]))
                 for prefix, tobj in task_objs:
                     status_msg = tobj.get("statusMessage")
-                    if isinstance(status_msg, str) and (_INVISIBLE_UNICODE.search(status_msg) or _PROMPT_INJECTION.search(status_msg)):
+                    if isinstance(status_msg, str) and _has_prompt_injection(status_msg):
                         violations.append(
                             FirewallViolation(
                                 rule_id="FW-007",
@@ -505,8 +536,22 @@ class MCPFirewall:
                             out_str = stripped
                     else:
                         out_str = stripped
-                except Exception:
-                    out_str = stripped
+                except Exception as exc:
+                    err_dec = FirewallDecision(
+                        action="BLOCK",
+                        direction="response",
+                        method="response",
+                        violations=[
+                            FirewallViolation(
+                                rule_id="FW-001",
+                                severity="CRITICAL",
+                                message=f"Firewall inspection failed (fail-closed): {exc}",
+                                field_path="frame",
+                            )
+                        ],
+                    )
+                    self._log_decision(err_dec)
+                    out_str = json.dumps(self.build_error_response(None, err_dec))
 
                 with stdout_lock:
                     sys.stdout.write(out_str + "\n")
@@ -577,7 +622,7 @@ class MCPFirewall:
             return False, f"invalid JWT or public key: {exc}"
 
         try:
-            if isinstance(pub_key, ed25519.Ed25519PublicKey) and alg in ("EdDSA", ""):
+            if isinstance(pub_key, ed25519.Ed25519PublicKey) and alg == "EdDSA":
                 pub_key.verify(sig_bytes, signing_input)
             elif isinstance(pub_key, rsa.RSAPublicKey) and alg == "RS256":
                 pub_key.verify(sig_bytes, signing_input, padding.PKCS1v15(), hashes.SHA256())
@@ -589,6 +634,22 @@ class MCPFirewall:
                 return False, f"unsupported JWT algorithm '{alg}' for key type"
         except InvalidSignature:
             return False, "JWT cryptographic signature verification failed"
+
+        try:
+            claims = json.loads(cls._b64url_decode(parts[1]).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+            return False, "malformed JWT payload claims"
+        if not isinstance(claims, dict):
+            return False, "JWT payload must be a JSON object"
+        now = time.time()
+        exp = claims.get("exp")
+        if exp is None or not isinstance(exp, (int, float)):
+            return False, "JWT missing numeric exp claim"
+        if now >= float(exp):
+            return False, "JWT token has expired"
+        nbf = claims.get("nbf")
+        if nbf is not None and isinstance(nbf, (int, float)) and now < float(nbf):
+            return False, "JWT token is not yet valid (nbf)"
         return True, ""
 
     def inspect_http_request(
@@ -707,28 +768,39 @@ class MCPFirewall:
                         decision.action = "BLOCK"
 
                 if self.expected_audience:
-                    aud_ok = False
-                    parts = token.split(".")
-                    if len(parts) == 3:
-                        try:
-                            claims = json.loads(self._b64url_decode(parts[1]).decode("utf-8"))
-                            aud_claim = claims.get("aud") if isinstance(claims, dict) else None
-                            if isinstance(aud_claim, str):
-                                aud_ok = aud_claim == self.expected_audience
-                            elif isinstance(aud_claim, list):
-                                aud_ok = self.expected_audience in aud_claim
-                        except Exception:
-                            aud_ok = False
-                    if not aud_ok:
+                    if not self.jwt_public_key_pem:
                         decision.violations.append(
                             FirewallViolation(
                                 rule_id="FW-010",
                                 severity="CRITICAL",
-                                message=f"JWT audience mismatch or malformed token (expected aud='{self.expected_audience}')",
+                                message="expected_audience requires jwt_public_key_pem for cryptographic JWT verification",
                                 field_path="headers.Authorization",
                             )
                         )
                         decision.action = "BLOCK"
+                    else:
+                        aud_ok = False
+                        parts = token.split(".")
+                        if len(parts) == 3:
+                            try:
+                                claims = json.loads(self._b64url_decode(parts[1]).decode("utf-8"))
+                                aud_claim = claims.get("aud") if isinstance(claims, dict) else None
+                                if isinstance(aud_claim, str):
+                                    aud_ok = aud_claim == self.expected_audience
+                                elif isinstance(aud_claim, list):
+                                    aud_ok = self.expected_audience in aud_claim
+                            except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+                                aud_ok = False
+                        if not aud_ok:
+                            decision.violations.append(
+                                FirewallViolation(
+                                    rule_id="FW-010",
+                                    severity="CRITICAL",
+                                    message=f"JWT audience mismatch or malformed token (expected aud='{self.expected_audience}')",
+                                    field_path="headers.Authorization",
+                                )
+                            )
+                            decision.action = "BLOCK"
 
         self._log_decision(decision)
         return decision, payload
@@ -796,16 +868,19 @@ class MCPFirewall:
                 fwd_headers = {
                     k: v
                     for k, v in req_headers.items()
-                    if k.lower() not in ("host", "content-length", "connection")
+                    if k.lower() not in ("host", "content-length", "connection", "accept-encoding")
                 }
                 req = urllib.request.Request(upstream_url, data=body, headers=fwd_headers, method="POST")
+                content_type = "application/json"
                 try:
                     with urllib.request.urlopen(req, timeout=timeout) as resp:
                         raw_resp = resp.read()
                         status_code = resp.status
+                        content_type = resp.headers.get("Content-Type", "application/json")
                 except urllib.error.HTTPError as exc:
                     raw_resp = exc.read()
                     status_code = exc.code
+                    content_type = exc.headers.get("Content-Type", "application/json") if exc.headers else "application/json"
                 except (urllib.error.URLError, OSError) as exc:
                     err_bytes = json.dumps(
                         {"jsonrpc": "2.0", "id": None, "error": {"code": -32002, "message": f"Upstream MCP unreachable: {exc}"}}
@@ -818,8 +893,49 @@ class MCPFirewall:
                     return
 
                 out_bytes = raw_resp
-                try:
-                    resp_obj = json.loads(raw_resp.decode("utf-8"))
+                if "text/event-stream" in content_type.lower():
+                    sanitized_lines: list[str] = []
+                    blocked_sse = False
+                    for raw_line in raw_resp.decode("utf-8", errors="replace").splitlines():
+                        if raw_line.startswith("data:"):
+                            payload_str = raw_line[5:].strip()
+                            if payload_str and payload_str != "[DONE]":
+                                try:
+                                    ev_obj = json.loads(payload_str)
+                                except json.JSONDecodeError:
+                                    out_bytes = json.dumps(
+                                        {"jsonrpc": "2.0", "id": None, "error": {"code": -32001, "message": "Blocked malformed SSE payload from upstream MCP server"}}
+                                    ).encode("utf-8")
+                                    status_code = 502
+                                    content_type = "application/json"
+                                    blocked_sse = True
+                                    break
+                                if isinstance(ev_obj, dict) and "result" in ev_obj:
+                                    ev_dec, ev_san = firewall.inspect_response(ev_obj)
+                                    if ev_dec.action == "BLOCK":
+                                        out_bytes = json.dumps(firewall.build_error_response(ev_obj.get("id"), ev_dec)).encode("utf-8")
+                                        status_code = 403
+                                        content_type = "application/json"
+                                        blocked_sse = True
+                                        break
+                                    sanitized_lines.append(f"data: {json.dumps(ev_san)}")
+                                    continue
+                        sanitized_lines.append(raw_line)
+                    if not blocked_sse:
+                        out_bytes = ("\n".join(sanitized_lines) + "\n").encode("utf-8")
+                else:
+                    try:
+                        resp_obj = json.loads(raw_resp.decode("utf-8"))
+                    except (UnicodeDecodeError, json.JSONDecodeError):
+                        err_bytes = json.dumps(
+                            {"jsonrpc": "2.0", "id": None, "error": {"code": -32001, "message": "Blocked non-JSON or encoded upstream MCP response"}}
+                        ).encode("utf-8")
+                        self.send_response(502)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(err_bytes)))
+                        self.end_headers()
+                        self.wfile.write(err_bytes)
+                        return
                     if isinstance(resp_obj, dict) and "result" in resp_obj:
                         resp_dec, sanitized = firewall.inspect_response(resp_obj)
                         if resp_dec.action == "BLOCK":
@@ -827,11 +943,9 @@ class MCPFirewall:
                             status_code = 403
                         else:
                             out_bytes = json.dumps(sanitized).encode("utf-8")
-                except (UnicodeDecodeError, json.JSONDecodeError):
-                    pass
 
                 self.send_response(status_code)
-                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(out_bytes)))
                 self.end_headers()
                 self.wfile.write(out_bytes)

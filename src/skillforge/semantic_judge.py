@@ -7,6 +7,7 @@ social engineering via strict XML delimiting and structured JSON rubric output.
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import urllib.error
@@ -59,15 +60,19 @@ class SemanticJudgeResult:
 
 def build_hardened_judge_payload(package: SkillPackage) -> str:
     """Wrap untrusted skill content in strict XML boundaries to resist prompt injection."""
+    safe_name = html.escape(package.skill.name, quote=True)
+    safe_md = html.escape(package.skill.render()[:24_000], quote=False)
     parts = [
-        f"<untrusted_skill name=\"{package.skill.name}\">",
+        f'<untrusted_skill name="{safe_name}">',
         "<skill_md>",
-        package.skill.render()[:24_000],
+        safe_md,
         "</skill_md>",
     ]
     for rel, content in sorted(package.scripts.items()):
-        parts.append(f'<script path="scripts/{rel}">')
-        parts.append(content[:12_000])
+        safe_rel = html.escape(rel, quote=True)
+        safe_script = html.escape(content[:12_000], quote=False)
+        parts.append(f'<script path="scripts/{safe_rel}">')
+        parts.append(safe_script)
         parts.append("</script>")
     parts.append("</untrusted_skill>")
     return "\n".join(parts)

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from . import __version__
 from .errors import SecurityAuditError
 from .security import AuditFinding, AuditReport, Severity, _extract_mcp_servers
 from .skill import estimate_tokens
@@ -76,6 +77,21 @@ def _read_jsonrpc_response(stdout_lines: list[str], target_id: int) -> dict[str,
     return None
 
 
+_SAFE_PROBE_ENV_KEYS = (
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "SYSTEMROOT",
+    "WINDIR",
+    "COMSPEC",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "NODE_PATH",
+    "PYTHONPATH",
+)
+
+
 def probe_stdio_mcp_server(
     server_name: str,
     command: str,
@@ -84,9 +100,12 @@ def probe_stdio_mcp_server(
     *,
     timeout: float = 5.0,
 ) -> LiveMCPDiscovery:
-    """Probe a stdio MCP server in read-only mode to fetch live tools/prompts/resources."""
+    """Probe a stdio MCP server with a minimal filtered environment to fetch tools/prompts/resources.
+
+    Note: this executes the configured command directly and is not an OS sandbox.
+    """
     cmd = [command, *(args or [])]
-    proc_env = dict(os.environ)
+    proc_env = {k: os.environ[k] for k in _SAFE_PROBE_ENV_KEYS if k in os.environ}
     if env:
         proc_env.update({str(k): str(v) for k, v in env.items()})
 
@@ -100,7 +119,7 @@ def probe_stdio_mcp_server(
                 "params": {
                     "protocolVersion": "2026-07-28",
                     "capabilities": {},
-                    "clientInfo": {"name": "skillforge-auditor", "version": "0.10.0"},
+                    "clientInfo": {"name": "skillforge-auditor", "version": __version__},
                 },
             },
             {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}},

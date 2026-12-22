@@ -51,7 +51,7 @@ class ContextReport:
 
     @property
     def passed(self) -> bool:
-        """Passes if there are no WARNING findings."""
+        """Passes if there are no HIGH findings."""
         return not any(f.severity == Severity.HIGH for f in self.findings)
 
     def to_dict(self) -> dict[str, Any]:
@@ -171,33 +171,32 @@ def lint_context_text(content: str, rel_name: str, *, has_manifest: bool = False
                     snippet=line.strip()[:80],
                 )
             )
-        else:
-            for _, inj_pat in _INJECTION_PATTERNS:
-                if inj_pat.search(line):
-                    findings.append(
-                        ContextFinding(
-                            rule_id="CTX-005",
-                            severity=Severity.HIGH,
-                            file=rel_name,
-                            line=idx,
-                            message="Prompt injection directive detected in context file",
-                            snippet=line.strip()[:80],
-                        )
+        for _, inj_pat in _INJECTION_PATTERNS:
+            if inj_pat.search(line):
+                findings.append(
+                    ContextFinding(
+                        rule_id="CTX-005",
+                        severity=Severity.HIGH,
+                        file=rel_name,
+                        line=idx,
+                        message="Prompt injection directive detected in context file",
+                        snippet=line.strip()[:80],
                     )
-                    break
-            for _, exfil_pat in _EXFILTRATION_PATTERNS:
-                if exfil_pat.search(line):
-                    findings.append(
-                        ContextFinding(
-                            rule_id="CTX-005",
-                            severity=Severity.HIGH,
-                            file=rel_name,
-                            line=idx,
-                            message="Dangerous shell execution or exfiltration command detected in context file",
-                            snippet=line.strip()[:80],
-                        )
+                )
+                break
+        for _, exfil_pat in _EXFILTRATION_PATTERNS:
+            if exfil_pat.search(line):
+                findings.append(
+                    ContextFinding(
+                        rule_id="CTX-005",
+                        severity=Severity.HIGH,
+                        file=rel_name,
+                        line=idx,
+                        message="Dangerous shell execution or exfiltration command detected in context file",
+                        snippet=line.strip()[:80],
                     )
-                    break
+                )
+                break
 
     # CTX-004: Missing boundary guardrails (skip for llms.txt index files)
     is_llms_index = Path(rel_name).name.lower() in ("llms.txt", "llms-full.txt")
@@ -273,16 +272,29 @@ def lint_project_context(project_root: Path) -> ContextReport:
     total_tokens = 0
     scanned_names: list[str] = []
 
+    has_manifest = any(
+        (project_root / m).is_file()
+        for m in ("package.json", "pyproject.toml", "Cargo.toml", "go.mod", "requirements.txt")
+    )
+
     for file_path in files:
         rel_name = file_path.relative_to(project_root).as_posix()
         scanned_names.append(rel_name)
         try:
             text = file_path.read_text(encoding="utf-8")
-            total_lines += len(text.splitlines())
-            total_tokens += estimate_tokens(text)
-        except OSError:
-            pass
-        all_findings.extend(lint_context_file(file_path, project_root))
+        except OSError as exc:
+            all_findings.append(
+                ContextFinding(
+                    rule_id="CTX-000",
+                    severity=Severity.HIGH,
+                    file=rel_name,
+                    message=f"Unable to read context file: {exc}",
+                )
+            )
+            continue
+        total_lines += len(text.splitlines())
+        total_tokens += estimate_tokens(text)
+        all_findings.extend(lint_context_text(text, rel_name, has_manifest=has_manifest))
 
     return ContextReport(
         project_path=project_root.resolve().name or str(project_root),
