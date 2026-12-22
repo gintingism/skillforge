@@ -91,7 +91,7 @@ def verify_agent_card_jws(card: dict[str, Any], public_key_pem: str) -> tuple[bo
             continue
         try:
             header = json.loads(_b64url_decode(protected_b64).decode("utf-8"))
-        except Exception as exc:
+        except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             issues.append(f"Signature entry #{idx} has invalid protected header: {exc}")
             continue
         alg = str(header.get("alg", ""))
@@ -103,7 +103,7 @@ def verify_agent_card_jws(card: dict[str, Any], public_key_pem: str) -> tuple[bo
             continue
         try:
             sig_bytes = _b64url_decode(sig_b64)
-        except Exception as exc:
+        except (ValueError, TypeError) as exc:
             issues.append(f"Signature entry #{idx} has malformed base64url signature: {exc}")
             continue
         signing_input = f"{protected_b64}.{payload_b64}".encode("ascii")
@@ -232,7 +232,7 @@ def audit_agent_card(
                                 file=target_name,
                             )
                         )
-                except Exception:
+                except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
                     findings.append(
                         AuditFinding(
                             rule_id="A2A-003",

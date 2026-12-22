@@ -269,6 +269,68 @@ def audit_mcp_config(path: Path, *, lock_path: Path | None = None) -> AuditRepor
                     snippet="dynamic_client_registration: true",
                 )
             )
+        # RFC 9207 / SEP-2468: OAuth issuer validation must not be disabled
+        if auth_map.get("validate_issuer") is False or auth_map.get("require_iss") is False:
+            findings.append(
+                AuditFinding(
+                    rule_id="MCP-010",
+                    severity=Severity.HIGH,
+                    message=(
+                        f"Server '{s_name}' disables OAuth issuer validation (RFC 9207 / SEP-2468), "
+                        "exposing clients to authorization-server mix-up attacks"
+                    ),
+                    file=s_file,
+                    snippet="validate_issuer: false",
+                )
+            )
+        # RFC 9728: Protected Resource Metadata URL must use HTTPS on non-localhost hosts
+        prm_url = str(auth_map.get("protected_resource_metadata", "")).strip()
+        if prm_url:
+            prm_parsed = urlparse(prm_url)
+            prm_host = (prm_parsed.hostname or "").lower()
+            if prm_parsed.scheme.lower() == "http" and prm_host not in ("localhost", "127.0.0.1", "::1"):
+                findings.append(
+                    AuditFinding(
+                        rule_id="MCP-010",
+                        severity=Severity.HIGH,
+                        message=f"Server '{s_name}' uses unencrypted HTTP for RFC 9728 Protected Resource Metadata URL '{prm_url}'",
+                        file=s_file,
+                        snippet=prm_url[:80],
+                    )
+                )
+        # Flag deprecated MCP 2026-07-28 session header and removed core methods
+        deprecated_methods = {"resources/subscribe", "resources/unsubscribe", "logging/setlevel", "ping"}
+        hdr_lower = {k.lower() for k in headers_map} if isinstance(headers_map, dict) else set()
+        if "mcp-session-id" in hdr_lower:
+            findings.append(
+                AuditFinding(
+                    rule_id="MCP-012",
+                    severity=Severity.LOW,
+                    message=(
+                        f"Server '{s_name}' configures deprecated 'Mcp-Session-Id' header; "
+                        "MCP 2026-07-28 is stateless with self-describing _meta requests"
+                    ),
+                    file=s_file,
+                    snippet="Mcp-Session-Id",
+                )
+            )
+        declared_methods = s_cfg.get("methods")
+        if isinstance(declared_methods, list):
+            for m_item in declared_methods:
+                m_str = str(m_item).strip()
+                if m_str.lower() in deprecated_methods:
+                    findings.append(
+                        AuditFinding(
+                            rule_id="MCP-012",
+                            severity=Severity.LOW,
+                            message=(
+                                f"Server '{s_name}' declares deprecated MCP 2026-07-28 method '{m_str}' "
+                                "(use server/discover and subscriptions/listen)"
+                            ),
+                            file=s_file,
+                            snippet=m_str,
+                        )
+                    )
 
         # Classify server capabilities for cross-server toxic flow analysis
         combined_text = " ".join([s_name, cmd, *args, remote_url, str(s_cfg.get("description", ""))]).lower()

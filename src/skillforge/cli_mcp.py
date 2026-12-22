@@ -19,6 +19,7 @@ def firewall_mcp_command(
     host: str = typer.Option("127.0.0.1", "--host", help="Bind host for HTTP proxy mode."),
     port: int = typer.Option(8787, "--port", help="Bind port for HTTP proxy mode."),
     audit_log: Path | None = typer.Option(None, "--audit-log", "-l", help="Path to write JSONL forensic audit log."),
+    verify_log: Path | None = typer.Option(None, "--verify-log", help="Verify SHA-256 hash-chain integrity of an existing JSONL firewall audit log."),
     allow_tool: list[str] | None = typer.Option(None, "--allow-tool", "-a", help="Restrict allowed MCP tool names."),
     rate_limit: int | None = typer.Option(None, "--rate-limit", help="Max allowed calls per minute per tool (FW-010)."),
     expected_audience: str | None = typer.Option(None, "--expected-audience", help="Require HTTP Bearer JWT aud claim matching this MCP server audience (FW-010)."),
@@ -28,7 +29,21 @@ def firewall_mcp_command(
     command: list[str] | None = typer.Argument(None, help="Upstream MCP server command and arguments to proxy."),
 ) -> None:
     """Run inline MCP JSON-RPC security firewall (stdio or Streamable-HTTP) or inspect a JSONL traffic capture."""
-    from .mcp_firewall import MCPFirewall, wrap_mcp_config
+    from .mcp_firewall import MCPFirewall, verify_audit_log, wrap_mcp_config
+
+    if verify_log is not None:
+        valid, count, issues = verify_audit_log(verify_log)
+        if json_output:
+            typer.echo(json.dumps({"valid": valid, "entries": count, "issues": issues}, indent=2))
+        elif valid:
+            typer.echo(f"Audit log integrity PASSED ({count} chained entries in {verify_log})")
+        else:
+            typer.echo(f"Audit log integrity FAILED ({len(issues)} issue(s) in {verify_log}):", err=True)
+            for issue in issues:
+                typer.echo(f"  - {issue}", err=True)
+        if not valid:
+            raise typer.Exit(code=1)
+        return
 
     allowed_set = set(allow_tool) if allow_tool else None
     fw_kwargs: dict[str, Any] = {

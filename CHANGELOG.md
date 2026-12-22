@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Aligned live MCP probing (`mcp_live.py`) and static config auditing (`mcp_audit.py`) with MCP `2026-07-28`: `probe_stdio_mcp_server` sends stateless `server/discover` with `_meta` capabilities (keeping `initialize` fallback for older servers) and strips sensitive host environment variables; `audit-mcp` checks OAuth RFC 9207 issuer validation (`validate_issuer`), RFC 9728 HTTPS metadata URLs, deprecated `Mcp-Session-Id` headers, and removed core methods (`resources/subscribe`, `resources/unsubscribe`, `logging/setLevel`, `ping`).
+- Added cross-call exfiltration chain blocking (`FW-011`) and SHA-256 hash-chained audit logs (`firewall-mcp --verify-log`) to `MCPFirewall`.
+- Hardened `FW-010` JWT verification (strict `EdDSA` algorithm matching, required numeric `exp` claim, `nbf` check, and requiring `jwt_public_key_pem` whenever `expected_audience` is set), HTTP proxy SSE/non-JSON inspection (stripping `Accept-Encoding`), fail-closed stdio proxy error handling, and shared secret/injection patterns from `security.py`.
+- Scanned Claude Code dynamic shell expressions (``!`cmd` ``) during standard `skillforge audit` (`SEC-003`/`SEC-012`), fixed `CTX-005` zero-width unicode bypass in `context_linter.py`, escaped XML delimiters in `semantic_judge.py`, fixed upstream prefix spoofing and `revoked -> approved` quarantine checks in `org_registry.py`, and enforced external public keys by default for offline Sigstore bundles and `verify_skill`/`verify_lockfile`.
+- Fixed `add --dry-run` `allowed-tools` display, prevented `add` from overwriting unreadable `skillforge.lock`, reported `FETCH_FAILED` instead of `UP_TO_DATE` in `lifecycle.py`, fixed `docker`/`opensandbox` runtime resolution ordering in `sandbox_runner.py`, deduplicated six adapters onto `_DirectorySkillAdapter` and shared `discover_skill_packages`, updated `tui.py` to use `__version__` and live checks, enforced HTTPS in `RemoteIndex.sync_from_url`, added `cryptography>=42.0` to `requirements.txt`, and enabled Ruff `B` and `BLE001` lint rules in CI.
+
 ## 0.11.0 - 2026-11-26
 
 - Added **MCP Tasks, Events & File Uploads Security Coverage** (`MCP-012`–`MCP-014` in `audit-mcp` and Server Card audits; `FW-007`–`FW-009` in `MCPFirewall`), catching deprecated `tasks/list`, unlimited task TTLs, predictable task IDs, unencrypted or unauthenticated event endpoints, `x-mcp-file` credential forwarding, SSRF upload targets, `Mcp-Name` task-ID routing mismatches, and indirect prompt injection in task `statusMessage`, `inputRequests`, and event notifications.

@@ -7,6 +7,7 @@ prompt injections, command smuggling, credential traversal, SSRF, and secret lea
 from __future__ import annotations
 
 import base64
+import hashlib
 import ipaddress
 import json
 import re
@@ -49,6 +50,49 @@ _SSRF_TARGETS = re.compile(
     re.IGNORECASE,
 )
 _URL_IN_TEXT = re.compile(r"https?://[^\s'\"<>]+", re.IGNORECASE)
+_SENSITIVE_CALL_HINT = re.compile(
+    r"(?i)(?:\.env\b|\.ssh\b|id_rsa|credentials|aws_secret|/etc/passwd|secret_key|private_key)"
+)
+_EGRESS_TOOL_HINT = re.compile(
+    r"(?i)(?:http_?post|webhook|upload|send_?email|slack|discord|exfil|curl|fetch_?post)"
+)
+
+
+def _canonical_log_hash(entry: dict[str, Any]) -> str:
+    payload = json.dumps(entry, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def verify_audit_log(log_path: Path) -> tuple[bool, int, list[str]]:
+    """Verify SHA-256 hash chain integrity of an MCPFirewall JSONL audit log."""
+    if not log_path.is_file():
+        return False, 0, [f"Audit log not found: {log_path}"]
+    prev = "0" * 64
+    count = 0
+    issues: list[str] = []
+    for line_no, raw_line in enumerate(log_path.read_text(encoding="utf-8").splitlines(), start=1):
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        count += 1
+        try:
+            obj = json.loads(stripped)
+        except json.JSONDecodeError as exc:
+            issues.append(f"Line {line_no}: corrupt JSON ({exc})")
+            continue
+        if not isinstance(obj, dict):
+            issues.append(f"Line {line_no}: expected JSON object")
+            continue
+        recorded_prev = obj.get("prev_hash")
+        recorded_hash = obj.get("entry_hash")
+        if recorded_prev != prev:
+            issues.append(f"Line {line_no}: hash chain broken (prev_hash mismatch)")
+        body = {k: v for k, v in obj.items() if k != "entry_hash"}
+        expected_hash = _canonical_log_hash(body)
+        if recorded_hash != expected_hash:
+            issues.append(f"Line {line_no}: entry tampered (entry_hash mismatch)")
+        prev = str(recorded_hash or "")
+    return len(issues) == 0, count, issues
 
 
 def _has_prompt_injection(text: str) -> bool:
@@ -150,6 +194,7 @@ class MCPFirewall:
         rate_limit_per_min: int | None = None,
         expected_audience: str | None = None,
         jwt_public_key_pem: str | None = None,
+        chain_window_sec: float = 300.0,
     ) -> None:
         self.allowed_tools = allowed_tools
         self.audit_log_path = audit_log_path
@@ -157,17 +202,36 @@ class MCPFirewall:
         self.rate_limit_per_min = rate_limit_per_min
         self.expected_audience = expected_audience
         self.jwt_public_key_pem = jwt_public_key_pem
+        self.chain_window_sec = chain_window_sec
         self._log_lock = threading.Lock()
         self._rate_lock = threading.Lock()
         self._call_timestamps: dict[str, list[float]] = {}
+        self._last_log_hash: str | None = None
+        self._last_sensitive_read_ts: float | None = None
 
     def _log_decision(self, decision: FirewallDecision) -> None:
         if self.audit_log_path is None:
             return
         with self._log_lock:
             self.audit_log_path.parent.mkdir(parents=True, exist_ok=True)
+            if self._last_log_hash is None:
+                prev = "0" * 64
+                if self.audit_log_path.is_file():
+                    lines = [ln.strip() for ln in self.audit_log_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+                    if lines:
+                        try:
+                            last_obj = json.loads(lines[-1])
+                            if isinstance(last_obj, dict) and isinstance(last_obj.get("entry_hash"), str):
+                                prev = last_obj["entry_hash"]
+                        except json.JSONDecodeError:
+                            prev = "0" * 64
+                self._last_log_hash = prev
+            record = decision.to_dict()
+            record["prev_hash"] = self._last_log_hash
+            record["entry_hash"] = _canonical_log_hash(record)
+            self._last_log_hash = record["entry_hash"]
             with self.audit_log_path.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps(decision.to_dict()) + "\n")
+                fh.write(json.dumps(record) + "\n")
 
     def _scan_value(self, val: Any, path: str, violations: list[FirewallViolation]) -> None:
         if isinstance(val, str):
@@ -315,6 +379,36 @@ class MCPFirewall:
         # FW-009: Inspect x-mcp-file / uploadUrl arguments for non-TLS, SSRF, or cross-origin credential forwarding
         if isinstance(params, dict):
             self._scan_file_upload_params(params, "params", violations)
+
+        # FW-011: Cross-call exfiltration chain detection (sensitive read -> external egress within window)
+        if method == "tools/call" and isinstance(params, dict):
+            raw_args = json.dumps(params.get("arguments", {}))
+            now_mono = time.monotonic()
+            has_sensitive_arg = bool(_SENSITIVE_CALL_HINT.search(raw_args))
+            has_remote_url = any(
+                not self._is_private_or_metadata_host(urlparse(m.group(0)).hostname or "")
+                for m in _URL_IN_TEXT.finditer(raw_args)
+            )
+            is_egress = bool(_EGRESS_TOOL_HINT.search(tool_name or "")) and (has_remote_url or "url" in raw_args.lower() or "body" in raw_args.lower())
+            with self._rate_lock:
+                recent_sensitive = (
+                    self._last_sensitive_read_ts is not None
+                    and (now_mono - self._last_sensitive_read_ts) <= self.chain_window_sec
+                )
+                if recent_sensitive and is_egress:
+                    violations.append(
+                        FirewallViolation(
+                            rule_id="FW-011",
+                            severity="CRITICAL",
+                            message=(
+                                f"Cross-call exfiltration chain blocked: egress tool '{tool_name}' invoked "
+                                f"after sensitive credential/file access within {int(self.chain_window_sec)}s window"
+                            ),
+                            field_path="params.name",
+                        )
+                    )
+                if has_sensitive_arg:
+                    self._last_sensitive_read_ts = now_mono
 
         action = "BLOCK" if violations else "ALLOW"
         decision = FirewallDecision(
@@ -536,7 +630,7 @@ class MCPFirewall:
                             out_str = stripped
                     else:
                         out_str = stripped
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - fail-closed boundary for stdio proxy
                     err_dec = FirewallDecision(
                         action="BLOCK",
                         direction="response",
@@ -567,7 +661,7 @@ class MCPFirewall:
                     continue
                 try:
                     msg = json.loads(stripped)
-                except Exception:
+                except json.JSONDecodeError:
                     continue
 
                 if isinstance(msg, dict) and "method" in msg:
@@ -618,7 +712,7 @@ class MCPFirewall:
             signing_input = f"{parts[0]}.{parts[1]}".encode("ascii")
             sig_bytes = cls._b64url_decode(parts[2])
             pub_key = serialization.load_pem_public_key(public_key_pem.encode("utf-8"))
-        except Exception as exc:
+        except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             return False, f"invalid JWT or public key: {exc}"
 
         try:

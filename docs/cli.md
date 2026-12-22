@@ -152,10 +152,11 @@ skillforge sign ./skillforge.lock --key-file skill.key
 ```
 
 ### `skillforge verify-signature <path>`
-Verify that all files in a skill or lockfile match their signed digests:
+Verify that all files in a skill or lockfile match their signed digests and cryptographic signature (offline Sigstore-format bundles require `--key-file` unless `--allow-embedded-key` is passed explicitly):
 ```bash
 skillforge verify-signature ./skills/my-skill --key-file skill.key
 skillforge verify-signature ./skillforge.lock --key-file skill.key
+skillforge verify-signature ./skills/my-skill --sigstore-bundle ./skills/my-skill/SKILL.sigstore.json --key-file pub.pem
 ```
 
 ### `skillforge tui`
@@ -166,9 +167,10 @@ skillforge tui --watch
 ```
 
 ### `skillforge firewall-mcp`
-Run the inline MCP JSON-RPC security firewall (stdio or Streamable-HTTP) or inspect a JSONL traffic capture, with optional per-tool rate limiting, JWT audience checks, and public-key signature verification (`EdDSA`, `RS256`, `ES256`):
+Run the inline MCP JSON-RPC security firewall (stdio or Streamable-HTTP), inspect a JSONL traffic capture, or verify a SHA-256 hash-chained audit log (`--verify-log`). Supports per-tool rate limiting, cross-call exfiltration chain blocking (`FW-011`), JWT audience and `exp`/`nbf` checks, and public-key signature verification (`EdDSA`, `RS256`, `ES256`):
 ```bash
 skillforge firewall-mcp --audit-log ./mcp-audit.jsonl -- npx -y @modelcontextprotocol/server-postgres
+skillforge firewall-mcp --verify-log ./mcp-audit.jsonl
 skillforge firewall-mcp --http-upstream https://mcp.example.com --rate-limit 60 --expected-audience https://mcp.example.com --jwt-public-key ./pub.pem
 skillforge firewall-mcp --check ./captured-traffic.jsonl --json
 ```

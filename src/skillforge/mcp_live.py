@@ -109,9 +109,14 @@ def probe_stdio_mcp_server(
     if env:
         proc_env.update({str(k): str(v) for k, v in env.items()})
 
+    _meta = {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
     requests_payload = "\n".join(
         json.dumps(frame)
         for frame in (
+            {"jsonrpc": "2.0", "id": 0, "method": "server/discover", "params": {"_meta": _meta}},
             {
                 "jsonrpc": "2.0",
                 "id": 1,
@@ -120,12 +125,13 @@ def probe_stdio_mcp_server(
                     "protocolVersion": "2026-07-28",
                     "capabilities": {},
                     "clientInfo": {"name": "skillforge-auditor", "version": __version__},
+                    "_meta": _meta,
                 },
             },
             {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}},
-            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
-            {"jsonrpc": "2.0", "id": 3, "method": "prompts/list", "params": {}},
-            {"jsonrpc": "2.0", "id": 4, "method": "resources/list", "params": {}},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": _meta}},
+            {"jsonrpc": "2.0", "id": 3, "method": "prompts/list", "params": {"_meta": _meta}},
+            {"jsonrpc": "2.0", "id": 4, "method": "resources/list", "params": {"_meta": _meta}},
         )
     ) + "\n"
 
@@ -148,7 +154,10 @@ def probe_stdio_mcp_server(
         )
 
     lines = proc.stdout.splitlines()
+    discover_resp = _read_jsonrpc_response(lines, 0)
     init_resp = _read_jsonrpc_response(lines, 1)
+    if init_resp is None and isinstance(discover_resp, dict) and isinstance(discover_resp.get("result"), dict):
+        init_resp = discover_resp
     tools_resp = _read_jsonrpc_response(lines, 2)
     prompts_resp = _read_jsonrpc_response(lines, 3)
     resources_resp = _read_jsonrpc_response(lines, 4)

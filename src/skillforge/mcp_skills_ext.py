@@ -345,7 +345,7 @@ def verify_skill_manifest(
                 )
             if parsed.description != expected_fm.get("description"):
                 issues.append("Frontmatter description mismatch between manifest and fetched SKILL.md")
-        except Exception as exc:
+        except (SkillForgeError, ValueError, TypeError) as exc:
             issues.append(f"Failed to parse fetched SKILL.md frontmatter: {exc}")
 
     return ManifestVerificationResult(

@@ -690,7 +690,7 @@ class SkillSigner:
                 verifier = Verifier.staging() if staging else Verifier.production()
                 policy = Identity(identity=expected_identity, issuer=expected_issuer)
                 verifier.verify_artifact(canonical, bundle_model, policy)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - optional sigstore SDK raises varied verification errors
                 issues.append(f"Live Sigstore verification failed: {exc}")
 
         return VerificationResult(

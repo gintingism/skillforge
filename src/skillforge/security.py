@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from . import __version__
-from .skill import SkillPackage, parse_skill
+from .skill import SkillPackage, _CLAUDE_DYNAMIC_CMD_RE, parse_skill
 
 
 class Severity(str, Enum):
@@ -901,10 +901,7 @@ class SkillAuditor:
         lower = file_label.lower()
 
         if lower.endswith(".svg"):
-            try:
-                svg_text = data.decode("utf-8", errors="replace")
-            except Exception:
-                svg_text = ""
+            svg_text = data.decode("utf-8", errors="replace")
             if _SVG_XSS_PATTERN.search(svg_text):
                 findings.append(
                     AuditFinding(
@@ -1074,7 +1071,7 @@ class SkillAuditor:
                 for t in allowed_tokens
             )
             if not has_exec_tool:
-                if _SHELL_FENCE_PATTERN.search(package.skill.body):
+                if _SHELL_FENCE_PATTERN.search(package.skill.body) or _CLAUDE_DYNAMIC_CMD_RE.search(package.skill.body):
                     findings.append(
                         AuditFinding(
                             rule_id="SEC-012",
@@ -1100,6 +1097,23 @@ class SkillAuditor:
                             snippet=f"allowed-tools: {package.skill.allowed_tools}",
                         )
                     )
+
+        # Always scan Claude Code dynamic shell expressions (!`cmd`) inside SKILL.md
+        for dyn_match in _CLAUDE_DYNAMIC_CMD_RE.finditer(package.skill.body):
+            cmd_expr = dyn_match.group(0)[2:-1].strip()
+            line_no = package.skill.body[: dyn_match.start()].count("\n") + 1
+            dyn_findings = self._scan_shell_content(cmd_expr, "SKILL.md")
+            for df in dyn_findings:
+                findings.append(
+                    AuditFinding(
+                        rule_id=df.rule_id,
+                        severity=df.severity,
+                        message=f"Dynamic shell expression (!`cmd`): {df.message}",
+                        file="SKILL.md",
+                        line=line_no,
+                        snippet=dyn_match.group(0)[:80],
+                    )
+                )
 
         if package.source_dir and package.source_dir.name != package.skill.name:
             findings.append(

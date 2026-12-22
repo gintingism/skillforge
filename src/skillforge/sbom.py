@@ -94,7 +94,7 @@ def _discover_mcp_components(project_root: Path) -> list[dict[str, Any]]:
         try:
             raw = json.loads(candidate.read_text(encoding="utf-8"))
             mcp_report = audit_mcp_config(candidate)
-        except Exception:
+        except (OSError, json.JSONDecodeError, ValueError):
             continue
         if not isinstance(raw, dict):
             continue
