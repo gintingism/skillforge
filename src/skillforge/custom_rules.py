@@ -87,6 +87,29 @@ def load_custom_rule_pack(path: Path) -> list[CustomRule]:
     return rules
 
 
+def _glob_matches_path(rel_path: str, pattern: str) -> bool:
+    """Match POSIX relative paths respecting directory boundaries (`*` does not cross `/`)."""
+    parts: list[str] = []
+    i = 0
+    while i < len(pattern):
+        if pattern[i : i + 3] == "**/":
+            parts.append("(?:.*/)?")
+            i += 3
+        elif pattern[i : i + 2] == "**":
+            parts.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            parts.append("[^/]*")
+            i += 1
+        elif pattern[i] == "?":
+            parts.append("[^/]")
+            i += 1
+        else:
+            parts.append(re.escape(pattern[i]))
+            i += 1
+    return re.fullmatch("".join(parts), rel_path) is not None
+
+
 def evaluate_custom_rules(package: SkillPackage, rules: list[CustomRule]) -> list[AuditFinding]:
     """Evaluate declarative custom rules against SKILL.md, scripts, references, and text assets."""
     if not rules:
@@ -106,7 +129,7 @@ def evaluate_custom_rules(package: SkillPackage, rules: list[CustomRule]) -> lis
     findings: list[AuditFinding] = []
     for rule in rules:
         for file_label, content in files_map.items():
-            if rule.file_globs and not any(Path(file_label).match(g) for g in rule.file_globs):
+            if rule.file_globs and not any(_glob_matches_path(file_label, g) for g in rule.file_globs):
                 continue
 
             checks: list[tuple[bool, str]] = []

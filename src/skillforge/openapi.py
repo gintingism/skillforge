@@ -16,7 +16,7 @@ from .skill import Skill, SkillPackage
 def _sanitize_name(raw_name: str) -> str:
     """Sanitize API title into a valid skill name."""
     clean = re.sub(r"[^a-z0-9_-]", "-", raw_name.lower())
-    clean = re.sub(r"-+", "-", clean).strip("-")
+    clean = re.sub(r"-+", "-", clean).strip("-_")
     if not clean:
         clean = "api-service"
     if "--" in clean:
@@ -82,7 +82,8 @@ def import_openapi(
                 op = path_item.get(method)
                 if not isinstance(op, dict):
                     continue
-                summary = str(op.get("summary") or op.get("description") or "").splitlines()[0] if op.get("summary") or op.get("description") else ""
+                raw_summary = str(op.get("summary") or op.get("description") or "").strip()
+                summary = raw_summary.splitlines()[0].strip() if raw_summary else ""
                 op_id = str(op.get("operationId") or f"{method}_{path_str}")
                 params = op.get("parameters", [])
                 req_body = op.get("requestBody")
@@ -129,7 +130,8 @@ def import_openapi(
     ])
 
     for ep in endpoints[:50]:  # Keep top 50 in summary to protect token budget
-        body_lines.append(f"| `{ep['method']}` | `{ep['path']}` | {ep['summary']} |")
+        safe_summary = ep["summary"].replace("|", "\\|")
+        body_lines.append(f"| `{ep['method']}` | `{ep['path']}` | {safe_summary} |")
 
     if len(endpoints) > 50:
         body_lines.append(f"| ... | ... | *(Total {len(endpoints)} endpoints defined)* |")

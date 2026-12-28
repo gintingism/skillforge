@@ -327,11 +327,17 @@ def verify_skill_manifest(
         if uri not in fetched_files:
             continue
         raw = fetched_files[uri]
-        if isinstance(expected_size, int) and len(raw) != expected_size:
+        if not isinstance(expected_size, int) or isinstance(expected_size, bool) or expected_size < 0:
+            issues.append(f"Missing or invalid byte size for '{uri}' in manifest")
+            continue
+        if len(raw) != expected_size:
             issues.append(f"Size mismatch for '{uri}': expected {expected_size} bytes, got {len(raw)}")
             continue
+        if not expected_digest.startswith("sha256:") or len(expected_digest) != len("sha256:") + 64:
+            issues.append(f"Missing or invalid sha256 digest for '{uri}' in manifest")
+            continue
         actual_digest = _sha256_prefixed(raw)
-        if expected_digest and actual_digest != expected_digest:
+        if actual_digest != expected_digest:
             issues.append(f"SHA-256 digest mismatch for '{uri}': expected {expected_digest}, got {actual_digest}")
             continue
         verified_count += 1

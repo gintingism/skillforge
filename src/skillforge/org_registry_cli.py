@@ -98,8 +98,13 @@ def org_registry_command(
                 raise SkillForgeError(f"org-registry {act} requires --id <namespace/name>")
             status_map = {"approve": "approved", "quarantine": "quarantine", "revoke": "revoked"}
             entry = policy.set_status(entry_id, status_map[act])
-            if act == "approve" and skill_path is not None:
-                entry.sha256 = SkillPackage.load(skill_path).compute_sha256()
+            if act == "approve":
+                if skill_path is not None:
+                    entry.sha256 = SkillPackage.load(skill_path).compute_sha256()
+                elif not entry.sha256:
+                    raise SkillForgeError(
+                        f"Cannot approve '{entry.id}' without a pinned sha256; pass --path <skill_dir>"
+                    )
             policy.save(policy_file)
             out = {"updated": True, "entry": entry.to_dict()}
             if json_output:
@@ -109,9 +114,13 @@ def org_registry_command(
             return
 
         if act == "quarantine-untrusted":
-            target_path = candidate_file or policy_file
-            baseline = OrgRegistryPolicy.load(policy_file) if candidate_file is not None else OrgRegistryPolicy(organization=policy.organization)
-            candidate = OrgRegistryPolicy.load(target_path) if candidate_file is not None else policy
+            if candidate_file is None:
+                raise SkillForgeError(
+                    "org-registry quarantine-untrusted requires --candidate <incoming-policy.yaml> to compare against the baseline"
+                )
+            target_path = candidate_file
+            baseline = OrgRegistryPolicy.load(policy_file)
+            candidate = OrgRegistryPolicy.load(target_path)
             q_report = quarantine_untrusted_updates(
                 baseline,
                 candidate,

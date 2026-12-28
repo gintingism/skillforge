@@ -424,46 +424,23 @@ def audit_mcp_server_card(card_path_or_data: Path | dict[str, Any], *, target_na
     return AuditReport(target=target_name, findings=findings)
 
 
-_PRIVATE_OR_META_HOSTS = (
-    "169.254.169.254",
-    "metadata.google.internal",
-    "10.",
-    "192.168.",
-    "172.16.",
-    "172.17.",
-    "172.18.",
-    "172.19.",
-    "172.20.",
-    "172.21.",
-    "172.22.",
-    "172.23.",
-    "172.24.",
-    "172.25.",
-    "172.26.",
-    "172.27.",
-    "172.28.",
-    "172.29.",
-    "172.30.",
-    "172.31.",
-)
-
-
 def _is_unsafe_upload_url(upload_url: str, server_endpoint: str = "") -> tuple[str | None, Severity]:
     """Check an MCP File Upload destination URL for non-TLS, SSRF, or cross-origin credential risks."""
+    from .mcp_firewall import MCPFirewall
+
     parsed = urlparse(upload_url.strip())
     scheme = (parsed.scheme or "").lower()
     host = (parsed.hostname or "").lower()
     if not scheme or not host:
         return None, Severity.INFO
-    if host in ("169.254.169.254", "metadata.google.internal") or any(
-        host.startswith(prefix) for prefix in _PRIVATE_OR_META_HOSTS[2:]
-    ):
+    is_loopback = host in ("localhost", "127.0.0.1", "::1")
+    if not is_loopback and MCPFirewall._is_private_or_metadata_host(host):
         return f"Upload target '{upload_url}' points to a private or cloud metadata address (SSRF risk)", Severity.CRITICAL
-    if scheme in ("http", "ws") and host not in ("localhost", "127.0.0.1", "::1"):
+    if scheme in ("http", "ws") and not is_loopback:
         return f"Upload target '{upload_url}' uses unencrypted HTTP on a remote host (require HTTPS)", Severity.HIGH
     if server_endpoint:
         srv_host = (urlparse(server_endpoint).hostname or "").lower()
-        if srv_host and host != srv_host and host not in ("localhost", "127.0.0.1", "::1"):
+        if srv_host and host != srv_host and not is_loopback:
             return (
                 f"Upload target host '{host}' differs from MCP server origin '{srv_host}'; "
                 "ensure MCP credentials are not forwarded across origins",

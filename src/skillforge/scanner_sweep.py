@@ -188,7 +188,7 @@ def run_machine_sweep(
                 mcp_roots.append(candidate)
 
     org_policy = OrgRegistryPolicy.load(org_registry_path) if org_registry_path is not None else None
-    approved_skills: dict[str, str] = {}
+    approved_skills: dict[str, set[str]] = {}
     approved_mcps: set[str] = set()
     if org_policy is not None:
         for entry in org_policy.entries:
@@ -199,8 +199,8 @@ def run_machine_sweep(
                 approved_mcps.add(entry.id.lower())
                 approved_mcps.add(short_name)
             else:
-                approved_skills[entry.id.lower()] = entry.sha256
-                approved_skills[short_name] = entry.sha256
+                approved_skills.setdefault(entry.id.lower(), set()).add(entry.sha256)
+                approved_skills.setdefault(short_name, set()).add(entry.sha256)
 
     auditor = SkillAuditor()
     skill_dirs = _discover_skill_dirs(skill_roots)
@@ -224,16 +224,16 @@ def run_machine_sweep(
                         )
                     )
                 else:
-                    pinned = approved_skills[s_key]
+                    pinned_set = {p for p in approved_skills[s_key] if p}
                     actual = pkg.compute_sha256()
-                    if not pinned or pinned != actual:
+                    if not pinned_set or actual not in pinned_set:
                         rep.findings.append(
                             AuditFinding(
                                 rule_id="SHADOW-001",
                                 severity=Severity.HIGH,
                                 message=(
                                     f"Shadow skill drift: '{pkg.skill.name}' SHA-256 does not match "
-                                    f"approved pin in '{org_policy.organization}'"
+                                    f"any approved pin in '{org_policy.organization}'"
                                 ),
                                 file=str(sdir / "SKILL.md"),
                             )

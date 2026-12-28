@@ -86,7 +86,7 @@ def _discover_mcp_components(project_root: Path) -> list[dict[str, Any]]:
         project_root / "claude_desktop_config.json",
     )
     mcp_items: list[dict[str, Any]] = []
-    seen_names: set[str] = set()
+    seen_keys: set[tuple[str, str]] = set()
 
     for candidate in candidates:
         if not candidate.is_file():
@@ -102,10 +102,12 @@ def _discover_mcp_components(project_root: Path) -> list[dict[str, Any]]:
         if not isinstance(servers, dict):
             continue
 
+        rel_source = candidate.relative_to(project_root).as_posix()
         for srv_name, srv_cfg in sorted(servers.items()):
-            if srv_name in seen_names or not isinstance(srv_cfg, dict):
+            dedupe_key = (rel_source, srv_name)
+            if dedupe_key in seen_keys or not isinstance(srv_cfg, dict):
                 continue
-            seen_names.add(srv_name)
+            seen_keys.add(dedupe_key)
             cmd = str(srv_cfg.get("command", ""))
             url = str(srv_cfg.get("url", srv_cfg.get("endpoint", "")))
             args = srv_cfg.get("args", [])
@@ -155,7 +157,7 @@ def generate_sbom(
         version = str(pkg.skill.metadata.get("version", "0.1.0"))
         sha256_hex = pkg.compute_sha256()
         bom_ref = f"pkg:skillforge/{skill_name}@{version}"
-        spdx_id = f"SPDXRef-Skill-{skill_name}"
+        spdx_id = f"SPDXRef-Skill-{skill_name.replace('_', '-')}"
         audit_report = auditor.audit_package(pkg)
 
         summaries.append(
@@ -249,7 +251,7 @@ def generate_sbom(
             spdx_relationships.append(
                 {
                     "spdxElementId": spdx_id,
-                    "relatedSpdxElement": f"SPDXRef-Skill-{dep}",
+                    "relatedSpdxElement": f"SPDXRef-Skill-{dep.replace('_', '-')}",
                     "relationshipType": "DEPENDS_ON",
                 }
             )

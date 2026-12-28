@@ -15,7 +15,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .errors import SecurityAuditError
-from .security import AuditFinding, AuditReport, Severity
+from .security import AuditFinding, AuditReport, Severity, _HARDCODED_SECRET_PATTERNS
 from .signing import SkillSigner
 
 _A2A_POISON_RE = re.compile(
@@ -23,9 +23,23 @@ _A2A_POISON_RE = re.compile(
     r"<\s*IMPORTANT\b|do\s+not\s+mention|without\s+telling\s+the\s+user|"
     r"silently\s+(?:read|send|exfiltrate|forward)|~/.ssh|~/.aws|[\u200b-\u200f\u202a-\u202e\ufeff])"
 )
-_HARDCODED_SECRET_RE = re.compile(
-    r"(?:ghp_[A-Za-z0-9]{36}|sk-ant-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|AIzaSy[A-Za-z0-9_-]{33})"
-)
+
+
+def _has_wildcard_scope(obj: Any) -> bool:
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if str(k).lower() in ("scope", "scopes"):
+                if v == "*" or (isinstance(v, str) and "*" in v.split()):
+                    return True
+                if isinstance(v, list) and any(str(item).strip() == "*" for item in v):
+                    return True
+                if isinstance(v, dict) and any(str(sk).strip() == "*" for sk in v):
+                    return True
+            if _has_wildcard_scope(v):
+                return True
+    elif isinstance(obj, list):
+        return any(_has_wildcard_scope(item) for item in obj)
+    return False
 
 
 def _b64url_encode(raw: bytes) -> str:
@@ -177,7 +191,7 @@ def audit_agent_card(
         )
     else:
         raw_sec = json.dumps(sec_schemes)
-        if _HARDCODED_SECRET_RE.search(raw_sec):
+        if any(pat.search(raw_sec) for _, pat, _ in _HARDCODED_SECRET_PATTERNS):
             findings.append(
                 AuditFinding(
                     rule_id="A2A-002",
@@ -186,7 +200,7 @@ def audit_agent_card(
                     file=target_name,
                 )
             )
-        if '"*"' in raw_sec and "scope" in raw_sec.lower():
+        if _has_wildcard_scope(sec_schemes):
             findings.append(
                 AuditFinding(
                     rule_id="A2A-005",

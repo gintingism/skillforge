@@ -220,8 +220,18 @@ def audit_plugin_bundle(plugin_root: Path) -> AuditReport:
     for mcp_name in ("mcp.json", ".mcp.json", ".cursor/mcp.json"):
         mcp_path = plugin_root / mcp_name
         if mcp_path.is_file():
-            mcp_rep = audit_mcp_config(mcp_path)
-            findings.extend(mcp_rep.findings)
+            try:
+                mcp_rep = audit_mcp_config(mcp_path)
+                findings.extend(mcp_rep.findings)
+            except SecurityAuditError as exc:
+                findings.append(
+                    AuditFinding(
+                        rule_id="QUAL-002",
+                        severity=Severity.MEDIUM,
+                        message=f"Malformed MCP config ({mcp_name}): {exc}",
+                        file=mcp_name,
+                    )
+                )
 
     # 5. Audit hooks configs and function hooks
     hook_json_candidates = [
@@ -231,7 +241,18 @@ def audit_plugin_bundle(plugin_root: Path) -> AuditReport:
     ]
     for hj in hook_json_candidates:
         if hj.is_file():
-            findings.extend(audit_hooks_config(hj))
+            try:
+                findings.extend(audit_hooks_config(hj))
+            except SecurityAuditError as exc:
+                rel_hj = hj.relative_to(plugin_root).as_posix()
+                findings.append(
+                    AuditFinding(
+                        rule_id="QUAL-002",
+                        severity=Severity.MEDIUM,
+                        message=f"Malformed hooks config ({rel_hj}): {exc}",
+                        file=rel_hj,
+                    )
+                )
 
     hooks_dir = plugin_root / "hooks"
     if hooks_dir.is_dir():
@@ -338,7 +359,7 @@ def install_agent_hooks(
             "hooks": [
                 {
                     "type": "command",
-                    "command": 'skillforge hooks --check-payload "$CLAUDE_TOOL_INPUT"',
+                    "command": 'skillforge hooks --check-payload="$CLAUDE_TOOL_INPUT"',
                 }
             ],
         },
@@ -347,7 +368,7 @@ def install_agent_hooks(
             "hooks": [
                 {
                     "type": "command",
-                    "command": 'skillforge hooks --check-response "$CLAUDE_TOOL_OUTPUT"',
+                    "command": 'skillforge hooks --check-response="$CLAUDE_TOOL_OUTPUT"',
                 }
             ],
         },
@@ -356,7 +377,7 @@ def install_agent_hooks(
             "hooks": [
                 {
                     "type": "command",
-                    "command": 'skillforge hooks --check-payload "$CLAUDE_USER_PROMPT"',
+                    "command": 'skillforge hooks --check-payload="$CLAUDE_USER_PROMPT"',
                 }
             ],
         },
@@ -373,10 +394,11 @@ def install_agent_hooks(
         if cfg_path.is_file():
             try:
                 loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    existing = loaded
-            except json.JSONDecodeError:
-                existing = {}
+            except (OSError, json.JSONDecodeError) as exc:
+                raise SkillForgeError(f"Refusing to overwrite unreadable hook config {cfg_path}: {exc}") from exc
+            if not isinstance(loaded, dict):
+                raise SkillForgeError(f"Refusing to overwrite non-object hook config {cfg_path}")
+            existing = loaded
 
         hooks_obj = existing.setdefault("hooks", {})
         if not isinstance(hooks_obj, dict):

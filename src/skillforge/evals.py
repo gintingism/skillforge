@@ -267,13 +267,14 @@ def run_evals(package_dir: Path, evals_path: Path | None = None) -> EvalSuiteRep
         else:
             reasons.append("Trigger activation matched expectation")
 
+        body_lower = pkg.skill.body.lower()
         for kw in expected_kw:
-            if kw not in prompt.lower() and kw not in pkg.skill.body.lower():
+            if kw not in body_lower:
                 case_passed = False
                 reasons.append(f"Missing expected keyword '{kw}'")
 
         for kw in forbidden_kw:
-            if kw in prompt.lower() or kw in pkg.skill.body.lower():
+            if kw in body_lower:
                 case_passed = False
                 reasons.append(f"Contains forbidden keyword '{kw}'")
 

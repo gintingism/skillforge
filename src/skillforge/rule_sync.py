@@ -24,12 +24,6 @@ TARGET_PATHS: dict[str, str] = {
     "copilot": ".github/copilot-instructions.md",
 }
 
-_DIRECTIVE_RE = re.compile(
-    r"(?i)\b(always|never|must|do\s+not|use|prefer|forbid|prohibit)\s+([a-z0-9_./-]+(?:\s+[a-z0-9_./-]+){0,3})"
-)
-_POSITIVE_VERBS = {"always", "must", "use", "prefer"}
-_NEGATIVE_VERBS = {"never", "do not", "forbid", "prohibit"}
-
 
 class RuleSyncError(SkillForgeError):
     """Raised when context rule synchronization fails."""
@@ -150,11 +144,11 @@ def _extract_directives(text: str) -> tuple[set[str], set[str]]:
                 neg.add(item)
 
         pos_use_match = re.findall(
-            r"(?<!never )(?<!not )\b(?:always|must)\s+(?:use\s+|run\s+)?([a-z0-9_./-]+)",
+            r"(?<!never )(?<!not )\b(?:always|must)\s+(?:use\s+|run\s+|commit\s+)?([a-z0-9_./-]+)",
             lower_line,
         )
         for item in pos_use_match:
-            if len(item) > 2 and item not in ("use", "run", "never", "not"):
+            if len(item) > 2 and item not in ("use", "run", "commit", "never", "not"):
                 pos.add(item)
     return pos, neg
 

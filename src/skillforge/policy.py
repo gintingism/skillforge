@@ -252,7 +252,12 @@ def apply_policy(
         for entry in active_suppressions:
             if entry.rule_id != rule_upper:
                 continue
-            if fnmatchcase(report.target, entry.target) or fnmatchcase(finding.file, entry.target):
+            skill_prefix = finding.file.split("/", 1)[0] if "/" in finding.file else ""
+            if (
+                fnmatchcase(report.target, entry.target)
+                or fnmatchcase(finding.file, entry.target)
+                or (skill_prefix and fnmatchcase(skill_prefix, entry.target))
+            ):
                 matched_entry = entry
                 break
 

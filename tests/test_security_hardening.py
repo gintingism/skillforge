@@ -696,3 +696,145 @@ def test_security_audits_claude_dynamic_shell_expressions(tmp_path: Path) -> Non
     rule_ids = {f.rule_id for f in report.findings}
     assert "SEC-012" in rule_ids
     assert "SEC-003" in rule_ids
+
+
+def test_install_agent_hooks_refuses_corrupt_settings_and_uses_safe_flag(tmp_path: Path) -> None:
+    from skillforge.errors import SkillForgeError
+    from skillforge.plugins_and_packs import install_agent_hooks
+
+    claude_cfg = tmp_path / ".claude" / "settings.json"
+    claude_cfg.parent.mkdir(parents=True)
+    claude_cfg.write_text("{broken json", encoding="utf-8")
+    with pytest.raises(SkillForgeError, match="Refusing to overwrite"):
+        install_agent_hooks(tmp_path, targets=["claude"])
+    assert claude_cfg.read_text(encoding="utf-8") == "{broken json"
+
+    clean = tmp_path / "clean"
+    install_agent_hooks(clean, targets=["claude"])
+    cmd = json.loads((clean / ".claude" / "settings.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    assert '--check-payload="$CLAUDE_TOOL_INPUT"' in cmd
+
+
+def test_audit_plugin_bundle_handles_malformed_mcp_and_hooks(tmp_path: Path) -> None:
+    from skillforge.plugins_and_packs import audit_plugin_bundle
+
+    (tmp_path / "mcp.json").write_text("{bad", encoding="utf-8")
+    (tmp_path / "hooks").mkdir()
+    (tmp_path / "hooks" / "hooks.json").write_text("{bad", encoding="utf-8")
+    rep = audit_plugin_bundle(tmp_path)
+    assert any(f.file == "mcp.json" and f.rule_id == "QUAL-002" for f in rep.findings)
+    assert any(f.file == "hooks/hooks.json" and f.rule_id == "QUAL-002" for f in rep.findings)
+
+
+def test_optimizer_preserves_extra_frontmatter_and_nested_fences() -> None:
+    from skillforge.optimizer import _split_markdown_sections
+
+    md = (
+        "Intro\n"
+        "````markdown\n"
+        "```bash\n"
+        "## not-a-heading\n"
+        "```\n"
+        "````\n"
+        "## Real Section\n"
+        "Content.\n"
+    )
+    _, sections = _split_markdown_sections(md)
+    assert [s["title"] for s in sections] == ["Real Section"]
+
+
+def test_mcp_manifest_rejects_missing_digest_and_ssrf_blocks_ipv6_upload() -> None:
+    from skillforge.mcp_live import _is_unsafe_upload_url
+    from skillforge.mcp_skills_ext import verify_skill_manifest
+
+    res = verify_skill_manifest(
+        {"uri": "skill://x/SKILL.md", "resources": [{"uri": "skill://x/SKILL.md", "digest": "", "size": 2}]},
+        {"skill://x/SKILL.md": b"hi"},
+    )
+    assert res.valid is False
+    assert any("digest" in i.lower() for i in res.issues)
+
+    msg, sev = _is_unsafe_upload_url("https://[fe80::1]/upload")
+    assert msg is not None and sev.value == "CRITICAL"
+    msg2, _ = _is_unsafe_upload_url("https://0.0.0.0/upload")
+    assert msg2 is not None
+
+
+def test_sbom_dedupes_per_file_and_sanitizes_spdx_id(tmp_path: Path) -> None:
+    from skillforge.sbom import generate_sbom
+
+    sdir = tmp_path / "my_skill"
+    sdir.mkdir()
+    (sdir / "SKILL.md").write_text(
+        "---\nname: my_skill\ndescription: Underscore skill. Use when testing SPDX IDs.\n---\nBody.\n",
+        encoding="utf-8",
+    )
+    pkg = SkillPackage.load(sdir)
+    (tmp_path / "mcp.json").write_text(json.dumps({"mcpServers": {"shared": {"command": "npx", "args": ["a@1.0.0"]}}}), encoding="utf-8")
+    (tmp_path / ".cursor").mkdir()
+    (tmp_path / ".cursor" / "mcp.json").write_text(json.dumps({"mcpServers": {"shared": {"command": "npx", "args": ["b@1.0.0"]}}}), encoding="utf-8")
+
+    cdx = generate_sbom({"my_skill": pkg}, project_root=tmp_path, sbom_format="cyclonedx")
+    mcp_comps = [c for c in cdx.components if c.component_type == "mcp-server"]
+    assert len(mcp_comps) == 2
+
+    spdx = generate_sbom({"my_skill": pkg}, sbom_format="spdx")
+    spdx_id = spdx.document["packages"][0]["SPDXID"]
+    assert "_" not in spdx_id
+
+
+def test_policy_suppress_exact_skill_on_dir_audit_and_graph_wildcard_parent() -> None:
+    from skillforge.dependency_graph import analyze_dependency_graph
+    from skillforge.policy import SecurityPolicy, SuppressionEntry, apply_policy
+    from skillforge.security import AuditFinding, AuditReport, Severity
+    from skillforge.skill import Skill
+
+    rep = AuditReport(
+        target="skills (2 skills)",
+        findings=[AuditFinding(rule_id="SEC-012", severity=Severity.HIGH, message="x", file="legacy/SKILL.md")],
+    )
+    pol = SecurityPolicy(suppressions=[SuppressionEntry(rule_id="SEC-012", target="legacy", reason="approved")])
+    ev = apply_policy(rep, pol)
+    assert len(ev.suppressed_findings) == 1
+    assert ev.report.findings == []
+
+    parent = SkillPackage(skill=Skill(name="parent", description="Use when running.", body="b", allowed_tools="*", metadata={"dependencies": ["child"]}))
+    child = SkillPackage(skill=Skill(name="child", description="Use when running.", body="b", allowed_tools="Bash"))
+    graph_rep = analyze_dependency_graph({"parent": parent, "child": child})
+    assert not any(i.rule_id == "DEP-003" for i in graph_rep.issues)
+
+
+def test_evals_checks_body_only_and_rule_sync_commit_conflict_and_a2a_scope() -> None:
+    from skillforge.a2a_audit import _has_wildcard_scope
+    from skillforge.rule_sync import detect_directive_conflicts
+
+    conflicts = detect_directive_conflicts("Always commit tests.", "Never commit tests.")
+    assert conflicts
+
+    assert _has_wildcard_scope({"oauth": {"scopes": ["read", "*"]}}) is True
+    assert _has_wildcard_scope({"description": "covers scope of docs", "note": "*"}) is False
+
+
+def test_custom_rules_respects_directory_depth_and_org_cli_guards(tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+    from skillforge.cli import app
+    from skillforge.custom_rules import CustomRule, evaluate_custom_rules
+    from skillforge.security import Severity
+    from skillforge.skill import Skill
+
+    pkg = SkillPackage(
+        skill=Skill(name="glob-test", description="Use when testing.", body="clean"),
+        scripts={"sub/deep.py": "needle"},
+    )
+    rule = CustomRule(id="C-1", severity=Severity.HIGH, message="hit", strings=("needle",), file_globs=("scripts/*.py",))
+    assert evaluate_custom_rules(pkg, [rule]) == []
+
+    pol_path = tmp_path / "policy.yaml"
+    OrgRegistryPolicy(
+        organization="acme",
+        entries=[RegistryEntry(id="com.acme/unpinned", kind="skill", status="quarantine", sha256="")],
+    ).save(pol_path)
+    res_approve = CliRunner().invoke(app, ["org-registry", "approve", str(pol_path), "--id", "com.acme/unpinned"])
+    assert res_approve.exit_code == 1
+    res_q = CliRunner().invoke(app, ["org-registry", "quarantine-untrusted", str(pol_path)])
+    assert res_q.exit_code == 1

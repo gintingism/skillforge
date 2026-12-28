@@ -65,7 +65,10 @@ function activate(context) {
     }),
     vscode.commands.registerCommand("skillforge.normalize", () => {
       const target = vscode.window.activeTextEditor?.document.uri.fsPath;
-      if (!target) return;
+      if (!target || !/SKILL\.md$/i.test(target)) {
+        vscode.window.showWarningMessage("SkillForge Normalize only applies to SKILL.md files.");
+        return;
+      }
       runSkillforgeTask("Normalize SKILL.md", ["normalize", target, "--write"]);
     })
   );

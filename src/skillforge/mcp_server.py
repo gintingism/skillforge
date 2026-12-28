@@ -27,13 +27,14 @@ if not LOGGER.handlers:
     LOGGER.addHandler(handler)
     LOGGER.setLevel(logging.INFO)
     LOGGER.propagate = False
-    READ_ONLY = ToolAnnotations(
-        read_only_hint=True,
-        destructive_hint=False,
-        idempotent_hint=True,
-        open_world_hint=False,
-    )
-    CHARACTER_LIMIT = 25_000
+
+READ_ONLY = ToolAnnotations(
+    read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
+CHARACTER_LIMIT = 25_000
 
 
 def create_mcp_server(registry: Registry) -> MCPServer:

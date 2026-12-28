@@ -68,19 +68,25 @@ def _split_markdown_sections(text: str) -> tuple[str, list[dict[str, Any]]]:
     current_title: str | None = None
     current_header: str = ""
     current_lines: list[str] = []
-    in_code_block = False
+    fence_char = ""
+    fence_len = 0
 
     for line in lines:
         stripped = line.strip()
-        if stripped.startswith(_CODE_FENCE_PREFIXES):
-            in_code_block = not in_code_block
+        fence_match = re.match(r"^(`{3,}|~{3,})", stripped)
+        if fence_match:
+            marker = fence_match.group(1)
+            if fence_len == 0:
+                fence_char, fence_len = marker[0], len(marker)
+            elif marker[0] == fence_char and len(marker) >= fence_len and stripped == marker:
+                fence_char, fence_len = "", 0
             if current_title is None:
                 preamble_lines.append(line)
             else:
                 current_lines.append(line)
             continue
 
-        if not in_code_block and stripped.startswith("## ") and not stripped.startswith("###"):
+        if fence_len == 0 and stripped.startswith("## ") and not stripped.startswith("###"):
             if current_title is not None:
                 sections.append(
                     {
@@ -244,6 +250,7 @@ def optimize_skill(
         allowed_tools=pkg.skill.allowed_tools,
         disable_model_invocation=pkg.skill.disable_model_invocation,
         metadata=dict(pkg.skill.metadata),
+        extra_frontmatter=dict(pkg.skill.extra_frontmatter),
     )
 
     optimized_package = SkillPackage(
@@ -386,6 +393,7 @@ def refactor_progressive_skill(
         allowed_tools=pkg.skill.allowed_tools,
         disable_model_invocation=pkg.skill.disable_model_invocation,
         metadata=dict(pkg.skill.metadata),
+        extra_frontmatter=dict(pkg.skill.extra_frontmatter),
     )
     refactored_pkg = SkillPackage(
         skill=new_skill,

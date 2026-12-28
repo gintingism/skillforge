@@ -280,8 +280,9 @@ class GitRemoteRegistry(Registry):
                     capture_output=True,
                     text=True,
                 )
-            except (subprocess.CalledProcessError, OSError):
-                pass
+            except (subprocess.CalledProcessError, OSError) as exc:
+                if ref:
+                    raise RegistryError(f"Failed to fetch remote repository {repo_url}: {exc}") from exc
         else:
             try:
                 subprocess.run(
@@ -295,9 +296,15 @@ class GitRemoteRegistry(Registry):
 
         if ref:
             self._check_git_ref(ref)
+            remote_branch = subprocess.run(
+                ["git", "show-ref", "--verify", "--quiet", f"refs/remotes/origin/{ref}"],
+                cwd=target,
+                check=False,
+            )
+            checkout_target = f"origin/{ref}" if remote_branch.returncode == 0 else ref
             try:
                 subprocess.run(
-                    ["git", "checkout", "--detach", ref],
+                    ["git", "checkout", "--detach", checkout_target],
                     cwd=target,
                     check=True,
                     capture_output=True,
@@ -305,6 +312,20 @@ class GitRemoteRegistry(Registry):
                 )
             except (subprocess.CalledProcessError, OSError) as exc:
                 raise RegistryError(f"Failed to checkout ref {ref!r} in {repo_url}: {exc}") from exc
+        else:
+            origin_head = subprocess.run(
+                ["git", "show-ref", "--verify", "--quiet", "refs/remotes/origin/HEAD"],
+                cwd=target,
+                check=False,
+            )
+            if origin_head.returncode == 0:
+                subprocess.run(
+                    ["git", "checkout", "--detach", "origin/HEAD"],
+                    cwd=target,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
 
         commit_sha = ""
         try:

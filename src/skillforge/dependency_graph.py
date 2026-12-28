@@ -181,7 +181,7 @@ def analyze_dependency_graph(packages: dict[str, SkillPackage]) -> DependencyGra
     # DEP-003: Privilege escalation across dependency edges
     for name, deps in sorted(adj.items()):
         parent_tools_lower = {t.lower().split("(")[0] for t in tools_map[name]}
-        if not parent_tools_lower:
+        if not parent_tools_lower or "*" in parent_tools_lower:
             continue
         for dep in deps:
             if dep not in packages:
