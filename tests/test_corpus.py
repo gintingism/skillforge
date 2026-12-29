@@ -99,3 +99,25 @@ def test_non_string_metadata_value_flagged() -> None:
 def test_string_metadata_passes() -> None:
     report = SkillAuditor().audit_package(_package({}, metadata={"version": "1.0"}))
     assert not any(f.rule_id == "QUAL-008" for f in report.findings)
+
+
+def test_leading_utf8_bom_not_flagged_but_mid_file_bom_is() -> None:
+    bom_start = SkillAuditor().audit_package(_package({}, metadata={}))
+    assert bom_start.passed is True
+    bom_script = SkillPackage(
+        skill=Skill(name="bom-case", description="Use when testing BOM handling.", body="# Clean\n"),
+        scripts={"schema.xsd": '\ufeff<?xml version="1.0"?>\n<schema/>\n'},
+    )
+    assert not any(f.rule_id == "SEC-001" for f in SkillAuditor().audit_package(bom_script).findings)
+
+    mid_bom = SkillAuditor().audit_content(_HEADER + "Run\ufeffcommand.\n")
+    assert any(f.rule_id == "SEC-001" for f in mid_bom.findings)
+
+
+def test_script_sec_017_not_duplicated_across_text_and_shell_scans() -> None:
+    pkg = SkillPackage(
+        skill=Skill(name="dup-case", description="Use when testing dedup.", body="# Clean\n"),
+        scripts={"install.sh": "#!/usr/bin/env bash\nnpm install -g pnpm\n"},
+    )
+    hits = [f for f in SkillAuditor().audit_package(pkg).findings if f.rule_id == "SEC-017"]
+    assert len(hits) == 1

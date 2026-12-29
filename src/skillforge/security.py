@@ -1192,8 +1192,12 @@ class SkillAuditor:
 
         for rel_path, content in package.scripts.items():
             script_file = f"scripts/{rel_path}"
-            findings.extend(self._scan_text(content, script_file))
-            findings.extend(self._scan_shell_content(content, script_file))
+            text_findings = self._scan_text(content, script_file)
+            findings.extend(text_findings)
+            seen_script_keys = {(f.rule_id, f.file, f.line) for f in text_findings}
+            for sf in self._scan_shell_content(content, script_file):
+                if (sf.rule_id, sf.file, sf.line) not in seen_script_keys:
+                    findings.append(sf)
             is_python = rel_path.endswith(".py") or (
                 content.startswith("#!") and "python" in content.splitlines()[0]
             )
@@ -1497,8 +1501,10 @@ class SkillAuditor:
         lines = text.splitlines()
 
         for idx, line in enumerate(lines, start=1):
+            # Ignore a standard UTF-8 BOM at byte 0; mid-file U+FEFF still fires SEC-001.
+            scan_line = line[1:] if idx == 1 and line.startswith("\ufeff") else line
             # Check invisible unicode
-            match_unicode = _INVISIBLE_UNICODE_CHARS.search(line)
+            match_unicode = _INVISIBLE_UNICODE_CHARS.search(scan_line)
             if match_unicode:
                 findings.append(
                     AuditFinding(
