@@ -6,7 +6,7 @@ This document tracks the current development status, delivered milestones, and f
 
 ## Current Project Status
 
-- **Latest Stable Version:** `v0.12.0`
+- **Latest Stable Version:** `v0.12.1`
 - **PyPI Package:** [`agent-skillforge`](https://pypi.org/project/agent-skillforge/)
 - **Release Status:** CI passing on Python 3.11, 3.12, and 3.13 (Linux) with Windows and macOS smoke tests, Ruff lint (`E4`, `E7`, `E9`, `F`, `B`, `BLE001`), and `mypy --strict` across `src/skillforge`.
 - **Standards Conformance:** Agentic AI Foundation `agentskills.io` (strict 6-field), Agent Plugins 1.0, Model Context Protocol (`2026-07-28` + SEP-2640 `io.modelcontextprotocol/skills` + SEP-2549 `ETag` + SEP-2663/3570 Tasks + SEP-3415 Events + `io.modelcontextprotocol/files` + MCP Apps + Server Cards), Agent2Agent (`A2A` v1.0 JWS), OWASP Agentic Top 10 (`2026` `ASI01`–`ASI10`), OASIS SARIF v2.1.0, CycloneDX v1.6 AIBOM, SPDX v2.3, SLSA v1.0 Provenance (`in-toto` v1, HMAC-SHA256, Ed25519 & Sigstore Fulcio/Rekor online + offline Bundle v0.3), and HOL Guard Supply-Chain Audit.
@@ -26,14 +26,19 @@ timeline
     v0.9.0 : MCP rug-pull lockfile (MCP-008..010), OWASP ASI01-10 mapping, strict-spec, PreToolUse hooks
     v0.10.0 : Anti-bypass SEC-018..021, SEP-2640 MCP skills, AAIF normalize, HTTP firewall, Plugins/A2A/Sigstore
     v0.11.0 : MCP Tasks/Events/Files (MCP-012..014, FW-007..009), live Sigstore, org-registry, LSP CodeLens/CodeAction + VS Code ext, Docker/OpenSandbox, SEP-2549 ETag
-    v0.12.0 (Current) : SEC-022/023, SHADOW-001/002, CTX-005, FW-010/011, hash-chained logs, MCP 2026-07-28 server/discover & RFC 9207/9728, stricter verification defaults
+    v0.12.0 : SEC-022/023, SHADOW-001/002, CTX-005, FW-010/011, hash-chained logs, MCP 2026-07-28 server/discover & RFC 9207/9728, stricter verification defaults
+    v0.12.1 (Current) : 19 bug fixes, leading UTF-8 BOM fix, script finding dedupe, dependency refreshes, README refocus
 ```
 
 ---
 
 ## Delivered Milestones
 
-### v0.12.0 (Current Release)
+### v0.12.1 (Current Patch Release)
+- [x] **Bug Fixes & Verification Tightening:** Fixed 19 issues across hooks, MCP server init, remote cache updates, nested code fence splitting, IPv6/link-local SSRF checks, SEP-2640 manifest verification, `SHADOW-001` namespace collisions, SBOM deduplication/SPDX IDs, `org-registry` CLI guards, policy matching, dependency graph `*`, evals, OpenAPI, rule sync, custom rule globs, A2A checks, and VS Code normalize guard.
+- [x] **Public Corpus Calibration:** Fixed leading UTF-8 BOM false positives in `SEC-001`, deduplicated script findings across text/shell passes, and published reproducible audit results in `README.md`.
+
+### v0.12.0
 - [x] **2026 Supply-Chain Hardening:** Shadow skill and MCP discovery (`scan-all --org-registry`, `SHADOW-001`, `SHADOW-002`), remote instruction indirection (`SEC-022`), slopsquatting and index hijack checks (`SEC-023`), `llms.txt` auditing (`CTX-005`), and dynamic ``!`cmd` `` checks in `skillforge audit`.
 - [x] **MCP `2026-07-28` Alignment & Firewall Hardening:** Stateless `server/discover` probing with filtered env, RFC 9207/9728 OAuth checks, deprecated session/method flags, `FW-010` strict JWT verification (`EdDSA`, `exp`, `nbf`, required public key with `expected_audience`), `FW-011` cross-call exfiltration blocking, and SHA-256 hash-chained logs (`--verify-log`).
 - [x] **Verification & Tooling Cleanup:** External public key requirement for offline bundles and `verify_skill`/`verify_lockfile`, XML escaping in `semantic_judge.py`, HTTPS enforcement in `RemoteIndex`, `budget --mcp`, `add --dry-run`, split CLI/MCP modules, deduplicated adapters, and Ruff `B`/`BLE001` in CI.

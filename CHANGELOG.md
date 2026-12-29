@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.12.1 - 2026-12-29
+
+This patch release fixes 19 bugs found across hooks, registries, auditing, and packaging, removes leading UTF-8 BOM false positives in `SEC-001`, and refreshes pinned dependencies.
+
+### Fixes
+
+- Refused to overwrite malformed `.claude/settings.json` in `install_agent_hooks`, switched hook flags to `--check-payload="$CLAUDE_TOOL_INPUT"` / `--check-response="$CLAUDE_TOOL_OUTPUT"`, and caught `SecurityAuditError` inside `audit_plugin_bundle` for broken `mcp.json` and `hooks.json` files.
+- Moved `READ_ONLY` and `CHARACTER_LIMIT` outside `if not LOGGER.handlers:` in `mcp_server.py`.
+- Updated `GitRemoteRegistry._clone_or_update` to move `HEAD` to `origin/HEAD` when `ref` is omitted and check out `origin/<ref>` for branches.
+- Tracked opening fence lengths in `optimizer.py` so nested code fences do not split mid-block, and preserved `extra_frontmatter` in `optimize_skill` and `refactor_progressive_skill`.
+- Reused `MCPFirewall._is_private_or_metadata_host` inside `mcp_live._is_unsafe_upload_url` to block IPv6, `0.0.0.0`, and link-local SSRF targets.
+- Required valid `sha256:` digests and non-negative integer sizes in `verify_skill_manifest`.
+- Ignored a leading UTF-8 BOM at byte 0 of line 1 in `SEC-001` (mid-file `U+FEFF` still triggers `SEC-001`), and deduplicated script findings emitted by both `_scan_text` and `_scan_shell_content`.
+- Fixed `SHADOW-001` pin collisions across namespaces in `scanner_sweep.py`, deduplicated SBOM MCP servers per `(source_file, server_name)`, and replaced underscores with hyphens in `SPDXID`.
+- Blocked `org-registry approve` without a pinned `sha256` and required `--candidate` for `org-registry quarantine-untrusted`.
+- Fixed exact skill-name suppressions on directory audits in `policy.py`, skipped `DEP-003` when a parent skill declares `*`, limited `evals.py` keyword checks to `skill.body`, cleaned leading underscores and escaped `|` in `openapi.py`, aligned `commit` conflict detection and removed unused constants in `rule_sync.py`, replaced `Path.match` with depth-aware glob matching in `custom_rules.py`, reused `_HARDCODED_SECRET_PATTERNS` and key-scoped wildcard checks in `a2a_audit.py`, and restricted the VS Code normalize command to `SKILL.md`.
+
+### Maintenance
+
+- Pinned `cryptography==51.0.1` and bumped `mcp==2.4.1`, `PyYAML==6.0.5`, and `typer==0.29.5` in `requirements.txt`.
+- SHA-pinned `actions/setup-python` in `org-registry-policy.yml`, and updated `actions/setup-node` (`v7.2.0`), `actions/upload-pages-artifact` (`v5.0.1`), and `hashgraph-online/ai-plugin-scanner-action` (`v1.2.831`).
+- Refocused `README.md` on `audit`, `audit-mcp`, and `budget`, added `npx skills` interop guidance, and recorded reproducible audit snapshots against `anthropics/skills` and `vercel-labs/agent-skills`.
+
 ## 0.12.0 - 2026-12-22
 
 This release tightens default verification checks across signing, JWT handling, and MCP proxying, adds cross-call exfiltration blocking and hash-chained audit logs to the firewall, and finishes several MCP 2026-07-28 alignment gaps.
