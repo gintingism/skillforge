@@ -1,5 +1,5 @@
 # Pinned runtime dependencies for reproducible builds
-cryptography>=42.0
+cryptography==51.0.1
 mcp==2.3.0
 PyYAML==6.0.3
 typer==0.29.1
